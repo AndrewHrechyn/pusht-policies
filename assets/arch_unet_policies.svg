@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="750" viewBox="0 0 1100 750" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Diffusion Policy architecture"><title>Diffusion Policy architecture</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#257de0"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f47230"/></marker><marker id="q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#00a888"/></marker></defs><rect width="100%" height="100%" fill="#ffffff" rx="10"/>
+<text x="24" y="34" text-anchor="start" font-size="17" font-weight="700" fill="#191919">Diffusion Policy: observation encoder and conditional 1-D U-Net that denoises an action chunk</text>
+<text x="24" y="56" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">state: 63 M params · image: 89 M params (ResNet-18 included)</text>
+<rect x="20" y="74" width="330" height="350" rx="12" fill="none" stroke="#666666" stroke-width="1.2" stroke-dasharray="6,4"/>
+<text x="32" y="92" text-anchor="start" font-size="12" font-weight="600" fill="#666666">Conditioning vector c</text>
+<rect x="36" y="104" width="298" height="64" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+<text x="185.0" y="132.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">State encoder</text>
+<text x="185.0" y="149.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">2 frames × 5-D state → 10-D</text>
+<text x="185" y="188" text-anchor="middle" font-size="12" font-weight="400" fill="#666666" font-style="italic">or</text>
+<rect x="36" y="200" width="298" height="84" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+<text x="185.0" y="221.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Image encoder</text>
+<text x="185.0" y="238.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">2 frames 96×96 → crop 84×84 → ResNet-18</text>
+<text x="185.0" y="255.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">(GroupNorm) → 512-D + agent x, y</text>
+<text x="185.0" y="272.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">→ 2 × 514 = 1028-D</text>
+<text x="185" y="304" text-anchor="middle" font-size="12" font-weight="400" fill="#666666" font-style="italic">+  (concatenated)</text>
+<rect x="36" y="316" width="298" height="64" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="185.0" y="344.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Step embedding</text>
+<text x="185.0" y="361.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">t → sinusoidal 128 → MLP → 128-D</text>
+<text x="185" y="408" text-anchor="middle" font-size="12" font-weight="600" fill="#257de0">c = [step embedding, observation encoding]</text>
+<rect x="366" y="74" width="720" height="350" rx="12" fill="none" stroke="#666666" stroke-width="1.2" stroke-dasharray="6,4"/>
+<text x="378" y="92" text-anchor="start" font-size="12" font-weight="600" fill="#666666">Conditional 1-D U-Net over the action chunk</text>
+<text x="1076" y="92" text-anchor="end" font-size="11.5" font-weight="400" fill="#666666">time axis: 16 → 8 → 4 → 8 → 16 steps</text>
+<rect x="380" y="120" width="108" height="58" rx="8" fill="#fdeee6" stroke="#f47230" stroke-width="1.5"/>
+<text x="434.0" y="145.125" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">Noisy chunk x</text>
+<text x="434.0" y="161.625" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">16 × 2</text>
+<rect x="500" y="120" width="108" height="58" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="554.0" y="145.125" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">ResBlock × 2</text>
+<text x="554.0" y="161.625" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">256 ch · T 16</text>
+<rect x="500" y="214" width="108" height="58" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="554.0" y="239.125" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">ResBlock × 2</text>
+<text x="554.0" y="255.625" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">512 ch · T 8</text>
+<rect x="620" y="306" width="108" height="58" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="674.0" y="331.125" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">ResBlock × 2</text>
+<text x="674.0" y="347.625" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">1024 ch · T 4</text>
+<rect x="740" y="306" width="108" height="58" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="794.0" y="331.125" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">Middle</text>
+<text x="794.0" y="347.625" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">ResBlock × 2 · T 4</text>
+<rect x="860" y="306" width="108" height="58" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="914.0" y="331.125" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">ResBlock × 2</text>
+<text x="914.0" y="347.625" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">→ 512 ch · T 4</text>
+<rect x="980" y="214" width="108" height="58" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="1034.0" y="239.125" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">ResBlock × 2</text>
+<text x="1034.0" y="255.625" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">→ 256 ch · T 8</text>
+<rect x="980" y="120" width="108" height="58" rx="8" fill="#fdeee6" stroke="#f47230" stroke-width="1.5"/>
+<text x="1034.0" y="136.875" text-anchor="middle" font-size="12.5" font-weight="600" fill="#191919">Prediction</text>
+<text x="1034.0" y="153.375" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">16 × 2</text>
+<text x="1034.0" y="169.875" text-anchor="middle" font-size="11.5" font-weight="400" fill="#666666">noise ε</text>
+<path d="M488,149.0 L498,149.0" fill="none" stroke="#f47230" stroke-width="1.6" marker-end="url(#o)"/>
+<path d="M554.0,178 L554.0,212" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="560.0" y="200" text-anchor="start" font-size="11" font-weight="400" fill="#666666">↓ stride-2 conv</text>
+<path d="M554.0,272 L554.0,335.0 L618,335.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="560.0" y="294" text-anchor="start" font-size="11" font-weight="400" fill="#666666">↓ stride-2 conv</text>
+<path d="M728,335.0 L738,335.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M848,335.0 L858,335.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M968,335.0 L1034.0,335.0 L1034.0,274" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="1028.0" y="296" text-anchor="end" font-size="11" font-weight="400" fill="#666666">transposed conv ↑</text>
+<path d="M1034.0,214 L1034.0,180" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="1028.0" y="188" text-anchor="end" font-size="11" font-weight="400" fill="#666666">transposed conv,</text>
+<text x="1028.0" y="202" text-anchor="end" font-size="11" font-weight="400" fill="#666666">conv k5, conv 1×1 ↑</text>
+<path d="M608,243.0 L978,243.0" fill="none" stroke="#666666" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#a)"/>
+<text x="794.0" y="236.0" text-anchor="middle" font-size="11" font-weight="400" fill="#666666">skip: concat 512 ch</text>
+<path d="M674.0,364 L674.0,380 L914.0,380 L914.0,366" fill="none" stroke="#666666" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#a)"/>
+<text x="794.0" y="394" text-anchor="middle" font-size="11" font-weight="400" fill="#666666">skip: concat 1024 ch</text>
+<path d="M334,248 L376,248" fill="none" stroke="#257de0" stroke-width="2" marker-end="url(#b)"/>
+<text x="380" y="272" text-anchor="start" font-size="11" font-weight="400" fill="#257de0">c → FiLM in</text>
+<text x="380" y="287" text-anchor="start" font-size="11" font-weight="400" fill="#257de0">every ResBlock:</text>
+<text x="380" y="302" text-anchor="start" font-size="11" font-weight="400" fill="#257de0">per-channel</text>
+<text x="380" y="317" text-anchor="start" font-size="11" font-weight="400" fill="#257de0">scale and bias</text>
+<text x="380" y="410" text-anchor="start" font-size="11.5" font-weight="400" fill="#666666">ResBlock = conv k5 · GroupNorm · Mish → FiLM(c) → conv k5 · GroupNorm · Mish, + residual</text>
+<rect x="20" y="446" width="1060" height="200" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+<text x="550.0" y="550.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919"></text>
+<text x="40" y="476" text-anchor="start" font-size="15" font-weight="700" fill="#191919">Diffusion Policy (DDPM training, DDIM sampling)</text>
+<text x="40" y="508" text-anchor="start" font-size="13" font-weight="400" fill="#666666">Train: pick step t ∈ {0..99} (cosine schedule), add noise ε:</text>
+<text x="40" y="533" text-anchor="start" font-size="13" font-weight="400" fill="#191919">          x = √ᾱ_t · a + √(1 − ᾱ_t) · ε</text>
+<text x="40" y="558" text-anchor="start" font-size="13" font-weight="400" fill="#191919">          loss = ‖ U-Net(x, t, c) − ε ‖²    (predict the noise)</text>
+<text x="40" y="583" text-anchor="start" font-size="13" font-weight="400" fill="#666666">Sample: start from pure noise, 16 deterministic DDIM steps,</text>
+<text x="40" y="608" text-anchor="start" font-size="13" font-weight="400" fill="#666666">          x₀ estimate clipped to [−1, 1] at every step</text>
+<rect x="20" y="666" width="1060" height="60" rx="8" fill="#fdeee6" stroke="#f47230" stroke-width="1.5"/>
+<text x="550.0" y="692.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Output: action chunk 16 × (x, y) agent targets, normalised to [−1, 1]</text>
+<text x="550.0" y="709.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">the robot executes the first 8, then observes again and re-plans (receding horizon)</text>
+</svg>

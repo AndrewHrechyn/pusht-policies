@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="430" viewBox="0 0 1000 430" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="PPO architecture"><title>PPO architecture</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#257de0"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f47230"/></marker><marker id="q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#00a888"/></marker></defs><rect width="100%" height="100%" fill="#ffffff" rx="10"/>
+<text x="24" y="34" text-anchor="start" font-size="17" font-weight="700" fill="#191919">PPO: actor-critic trained from reward only, no expert data (0.14 M params)</text>
+<rect x="24" y="120" width="170" height="110" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+<text x="109.0" y="145.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Observation</text>
+<text x="109.0" y="162.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">states s(t−1), s(t)</text>
+<text x="109.0" y="179.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">→ 20 features:</text>
+<text x="109.0" y="196.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">relative positions,</text>
+<text x="109.0" y="213.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">sin / cos angles, deltas</text>
+<rect x="226" y="140" width="130" height="70" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="291.0" y="171.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">RunningNorm</text>
+<text x="291.0" y="188.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">online mean / std</text>
+<path d="M194,175 L224,175" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="394" y="66" width="300" height="70" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="544.0" y="97.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Actor MLP</text>
+<text x="544.0" y="114.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">Linear 256 · tanh · Linear 256 · tanh · Linear 2</text>
+<rect x="394" y="216" width="300" height="70" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="544.0" y="247.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Critic MLP</text>
+<text x="544.0" y="264.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">Linear 256 · tanh · Linear 256 · tanh · Linear 1</text>
+<path d="M356,175 L374,175 L374,101 L392,101" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M374,175 L374,251 L392,251" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="730" y="52" width="246" height="98" rx="8" fill="#fdeee6" stroke="#f47230" stroke-width="1.5"/>
+<text x="853.0" y="80.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Gaussian policy</text>
+<text x="853.0" y="97.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">mean μ (2-D) + learned log σ</text>
+<text x="853.0" y="114.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">sample (train) / μ (eval)</text>
+<text x="853.0" y="131.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">→ offset × 60 px + agent pos</text>
+<path d="M694,101 L728,101" fill="none" stroke="#f47230" stroke-width="1.6" marker-end="url(#o)"/>
+<rect x="730" y="216" width="246" height="70" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="853.0" y="247.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Value V(s)</text>
+<text x="853.0" y="264.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">baseline for GAE (λ = 0.95)</text>
+<path d="M694,251 L728,251" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="24" y="318" width="952" height="92" rx="8" fill="#f4f4f2" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="500.0" y="368.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919"></text>
+<text x="44" y="346" text-anchor="start" font-size="14" font-weight="700" fill="#191919">Training signal</text>
+<text x="44" y="370" text-anchor="start" font-size="12.5" font-weight="400" fill="#191919">reward = (coverage / 0.95 − 1) + 10 · potential-based shaping (block → goal distance, angle, agent → block) + 20 · success</text>
+<text x="44" y="394" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">176 parallel simulators · 128-step rollouts · clipped objective (0.2) · γ = 0.99 · entropy bonus 0.01 → 0 · 30 M env steps</text>
+</svg>

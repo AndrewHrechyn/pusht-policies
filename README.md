@@ -96,6 +96,15 @@ the fixed run's is `results/ppo_fixed_log.csv`.
 All IL policies observe the last **2** frames, predict a chunk of **16** actions and execute **8** before re-planning
 (receding horizon). Actions are absolute agent targets in [0, 512]², min-max normalised to [-1, 1].
 
+### Architectures
+
+<p align="center"><img src="assets/arch_bc_mlp.svg" width="95%" alt="BC-MLP architecture"></p>
+<p align="center"><img src="assets/arch_unet_policies.svg" width="100%" alt="Diffusion Policy architecture: observation encoder, conditional 1-D U-Net, DDPM training and DDIM sampling"></p>
+<p align="center"><img src="assets/arch_ppo.svg" width="95%" alt="PPO actor-critic architecture and reward"></p>
+<p align="center"><sub>Generated from the code's sizes by <code>scripts/make_arch_diagrams.py</code>.</sub></p>
+
+### Details
+
 | | |
 |---|---|
 | **BC-MLP** | 4 × 512 MLP (LayerNorm, Mish, dropout 0.1), MSE on the whole action chunk |
@@ -168,7 +177,7 @@ src/pusht_policies/
   training.py       shared IL training loop (EMA, AMP, cosine LR)
   evaluate.py       closed-loop evaluation protocol, videos
   stats.py          CIs, Barnard / Mann–Whitney, Holm, CLD, plots
-scripts/            download_data, train, train_ppo, eval, make_report
+scripts/            download_data, train, train_ppo, eval, make_report, make_arch_diagrams
 notebooks/          dataset exploration, results analysis (read-only)
 results/            per-episode results.json, summary, pairwise tests, PPO log
 assets/             figures and GIFs used in this README
