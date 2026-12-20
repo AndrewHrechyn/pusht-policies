@@ -77,9 +77,9 @@ s.text(24, 220, "Loss: MSE to the expert action chunk. One output per observatio
 s.text(24, 238, "the optimum is their average: the reason this model gets 0 successes.", 12.5, INK2)
 s.save(OUT / "arch_bc_mlp.svg", "BC-MLP architecture")
 
-# ---------------------------------------------------------------- Diffusion Policy
+# ---------------------------------------------------------------- DP / FM
 s = SVG(1100, 750)
-s.text(24, 34, "Diffusion Policy: observation encoder and conditional 1-D U-Net that denoises an action chunk", 17, INK, weight="700")
+s.text(24, 34, "Diffusion Policy and Flow Matching: same encoder and conditional 1-D U-Net, different objective and sampler", 17, INK, weight="700")
 s.text(24, 56, "state: 63 M params · image: 89 M params (ResNet-18 included)", 12.5, INK2)
 
 # conditioning column
@@ -104,7 +104,7 @@ s.box(col(2), R3, bw, bh, ["ResBlock × 2", "1024 ch · T 4"], "#ffffff", LINE, 
 s.box(col(3), R3, bw, bh, ["Middle", "ResBlock × 2 · T 4"], "#ffffff", LINE, size=12.5)
 s.box(col(4), R3, bw, bh, ["ResBlock × 2", "→ 512 ch · T 4"], "#ffffff", LINE, size=12.5)
 s.box(col(5), R2, bw, bh, ["ResBlock × 2", "→ 256 ch · T 8"], "#ffffff", LINE, size=12.5)
-s.box(col(5), R1, bw, bh, ["Prediction", "16 × 2", "noise ε"], ORANGE_BG, ORANGE, size=12.5)
+s.box(col(5), R1, bw, bh, ["Prediction", "16 × 2", "ε (DP) / v (FM)"], ORANGE_BG, ORANGE, size=12.5)
 cx = lambda k: col(k) + bw / 2
 s.arrow([(col(0) + bw, R1 + bh / 2), (col(1) - 2, R1 + bh / 2)], ORANGE)
 s.arrow([(cx(1), R1 + bh), (cx(1), R2 - 2)])
@@ -131,7 +131,7 @@ s.text(col(0), 410, "ResBlock = conv k5 · GroupNorm · Mish → FiLM(c) → con
 
 # objective / sampler panels
 py = 446
-s.box(20, py, 1060, 200, [""], BLUE_BG, BLUE)
+s.box(20, py, 525, 200, [""], BLUE_BG, BLUE)
 s.text(40, py + 30, "Diffusion Policy (DDPM training, DDIM sampling)", 15, INK, weight="700")
 for i, t in enumerate([
         "Train: pick step t ∈ {0..99} (cosine schedule), add noise ε:",
@@ -141,10 +141,19 @@ for i, t in enumerate([
         "          x₀ estimate clipped to [−1, 1] at every step"]):
     s.text(40, py + 62 + i * 25, t, 13, INK if i in (1, 2) else INK2)
 
+s.box(555, py, 525, 200, [""], AQUA_BG, AQUA)
+s.text(575, py + 30, "Flow Matching (rectified flow)", 15, INK, weight="700")
+for i, t in enumerate([
+        "Train: pick t ~ U[0, 1], noise n, move on a straight line:",
+        "          x = (1 − t) · n + t · a",
+        "          loss = ‖ U-Net(x, t, c) − (a − n) ‖²    (predict the velocity)",
+        "Sample: start from pure noise, integrate dx/dt = v",
+        "          with 10 Euler steps from t = 0 to t = 1"]):
+    s.text(575, py + 62 + i * 25, t, 13, INK if i in (1, 2) else INK2)
 
 s.box(20, 666, 1060, 60, ["Output: action chunk 16 × (x, y) agent targets, normalised to [−1, 1]",
                           "the robot executes the first 8, then observes again and re-plans (receding horizon)"], ORANGE_BG, ORANGE)
-s.save(OUT / "arch_unet_policies.svg", "Diffusion Policy architecture")
+s.save(OUT / "arch_unet_policies.svg", "Diffusion Policy and Flow Matching architecture")
 
 # ---------------------------------------------------------------- PPO
 s = SVG(1000, 430)

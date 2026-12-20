@@ -1,9 +1,9 @@
 # Push-T: Behaviour Cloning vs Diffusion Policy vs PPO
 
 Imitation learning and reinforcement learning on the **Push-T** manipulation benchmark, implemented from scratch in PyTorch:
-an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based), a **Flow Matching** policy (implemented, not yet trained), and **PPO** trained without any demonstrations. Every evaluated method is evaluated with the same protocol and compared with proper statistics (Barnard exact test, Mann–Whitney U, Holm correction, compact letter display).
+an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based), a **Flow Matching** policy, and **PPO** trained without any demonstrations. Every method is evaluated with the same protocol and compared with proper statistics (Barnard exact test, Mann–Whitney U, Holm correction, compact letter display).
 
-<p align="center"><img src="assets/rollouts.gif" alt="BC-MLP, Diffusion Policy, PPO with the original reward and PPO with the fixed reward on the same held-out seed"></p>
+<p align="center"><img src="assets/rollouts.gif" alt="BC-MLP, Diffusion Policy, Flow Matching, PPO with the original reward and PPO with the fixed reward on the same held-out seed"></p>
 <p align="center"><sub>Same held-out start state (seed 100000). Green T = goal pose, red cross = commanded agent target.</sub></p>
 
 ## Results
@@ -17,11 +17,12 @@ an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based)
 | BC-MLP (explicit) | state | 0.8 M | 1.5 min | 0.430 [0.372, 0.489] | 0% [0, 4] |
 | Diffusion Policy | state | 63 M | 11 min | 0.939 [0.898, 0.971] | 34% [26, 44] |
 | Diffusion Policy | image | 89 M | 32 min | 0.733 [0.683, 0.783] | 6% [2, 16] ¹ |
-| PPO, original reward (no demos) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
-| **PPO, fixed reward** (no demos) ² | state | 0.14 M | 43 min, 30 M steps | **1.000** [1.000, 1.000] | **100%** [96, 100] |
+| Flow Matching | state | 63 M | 13 min | 0.909 [0.855, 0.956] | 44% [35, 54] |
+| PPO, original reward (RL, no expert data) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
+| **PPO, fixed reward** (RL, no expert data) ² | state | 0.14 M | 43 min, 30 M steps | **1.000** [1.000, 1.000] | **100%** [96, 100] |
 
 <sub>Score CI: bootstrap; success CI: Wilson. ¹ 50 episodes. ² Same network, budget and evaluation as the original PPO; only the reward (and an entropy-bonus schedule) changed, see [Why the original PPO failed](#why-the-original-ppo-failed).
-Training on a single consumer GPU, one training seed per method.
+One training seed per method, on a laptop RTX 5070 (IL methods) and a 24-thread CPU (PPO's 176 simulators are CPU-bound).
 Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 
 <p align="center">
@@ -30,8 +31,9 @@ Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 </p>
 
 Letters are a compact letter display: methods sharing a letter are **not** significantly different (α = 0.05, Holm-corrected).
-On score every method is distinguishable from every other. On success, PPO with the fixed reward separates from everything
-(100/100 vs 34/100 for DP-state, Barnard p < 1e-4), DP-state separates from the rest, and the other four are indistinguishable.
+On score every pair of methods is distinguishable except DP-state vs Flow Matching. On success, PPO with the fixed reward separates
+from everything (100/100 vs 44/100 for Flow Matching, Barnard p < 1e-4); DP-state and Flow Matching form the second group
+(34/100 vs 44/100, Barnard p = 0.16, not significant), and the other four are indistinguishable.
 
 ## Findings
 
@@ -44,11 +46,14 @@ On score every method is distinguishable from every other. On success, PPO with 
 3. **Images cost a lot at this budget.** Image-based DP (ResNet-18 from scratch, GroupNorm, random crops) trails the state
    version by 0.2 score after 60 epochs; its score distribution is bimodal (it either solves the task or stalls around 0.7).
    Planned ablations: ImageNet-pretrained encoder, longer training (see Roadmap).
-4. **The original PPO got close but did not finish, because its reward paid it not to.** It learned to bring the block near the goal very
+4. **Flow Matching is on par with Diffusion Policy, with fewer sampling steps.** Same encoder, U-Net and training budget,
+   only the objective and the sampler differ: 44% vs 34% success and 0.909 vs 0.939 score, neither difference significant
+   (one training seed each). Flow Matching needs 10 network evaluations per action chunk instead of 16.
+5. **The original PPO got close but did not finish, because its reward paid it not to.** It learned to bring the block near the goal very
    consistently (score 0.886; at the end of training the block stops ≈5 px and ≈3° from the goal) but almost never crossed
    95% coverage (1% success). An earlier version of this README blamed the shaping terms; the real cause is the per-step
    environment reward, see below.
-5. **With the reward fixed, PPO solves every held-out episode.** 100/100 successes, in a median of 31 environment steps
+6. **With the reward fixed, PPO solves every held-out episode.** 100/100 successes, in a median of 31 environment steps
    (DP-state's successful episodes take a median of 178). It reaches 98% training success after about 5 M steps.
    The price is data: 30 M simulator steps, about 1,200× the 25.6 k frames of the demonstration dataset,
    and it is evaluated in the same simulator it was trained in (no change of physics, one training seed).
@@ -93,13 +98,17 @@ the fixed run's is `results/ppo_fixed_log.csv`.
 
 ## Methods
 
+BC-MLP, Diffusion Policy and Flow Matching are **imitation learning** (IL): they are trained to copy the 206 recorded expert
+demonstrations. PPO is **reinforcement learning** (RL): it never sees those demonstrations and learns only from the reward,
+by trial and error in the simulator.
+
 All IL policies observe the last **2** frames, predict a chunk of **16** actions and execute **8** before re-planning
 (receding horizon). Actions are absolute agent targets in [0, 512]², min-max normalised to [-1, 1].
 
 ### Architectures
 
 <p align="center"><img src="assets/arch_bc_mlp.svg" width="95%" alt="BC-MLP architecture"></p>
-<p align="center"><img src="assets/arch_unet_policies.svg" width="100%" alt="Diffusion Policy architecture: observation encoder, conditional 1-D U-Net, DDPM training and DDIM sampling"></p>
+<p align="center"><img src="assets/arch_unet_policies.svg" width="100%" alt="Diffusion Policy and Flow Matching architecture: shared observation encoder and conditional 1-D U-Net, different objective and sampler"></p>
 <p align="center"><img src="assets/arch_ppo.svg" width="95%" alt="PPO actor-critic architecture and reward"></p>
 <p align="center"><sub>Generated from the code's sizes by <code>scripts/make_arch_diagrams.py</code>.</sub></p>
 
@@ -151,7 +160,7 @@ python scripts/make_report.py                         # tables, tests, plots, GI
 pytest                                                # ~1 min on CPU
 ```
 
-Pretrained checkpoints for every method in the results table are on the Hugging Face Hub:
+Pretrained checkpoints for every trained method in the results table are on the Hugging Face Hub:
 **[huggingface.co/Hre4ka/pusht-policies](https://huggingface.co/Hre4ka/pusht-policies)** (~610 MB in total).
 
 ```bash
@@ -161,7 +170,7 @@ python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
 python scripts/eval.py --ckpt checkpoints/dp_state.pt   # notebook checkpoints load as-is (needs the dataset)
 ```
 
-Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
+Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `fm_state.pt`, `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
 Keep the IL file names: their config is read from `configs/<file name>.yaml`.
 
 ## Repository layout
@@ -179,7 +188,7 @@ src/pusht_policies/
   stats.py          CIs, Barnard / Mann–Whitney, Holm, CLD, plots
 scripts/            download_data, train, train_ppo, eval, make_report, make_arch_diagrams
 notebooks/          dataset exploration, results analysis (read-only)
-results/            per-episode results.json, summary, pairwise tests, PPO log
+results/            per-episode results.json, summary, pairwise tests, PPO training logs (original and fixed reward)
 assets/             figures and GIFs used in this README
 tests/              shapes, sampling, overfit checks, statistics
 third_party/        Push-T environment (git submodule)
@@ -187,7 +196,8 @@ third_party/        Push-T environment (git submodule)
 
 ## Roadmap
 
-- [ ] Flow Matching vs Diffusion Policy on state and images (`configs/fm_state.yaml`, `fm_image.yaml`) — implemented and tested, not yet trained at full budget
+- [x] Flow Matching vs Diffusion Policy on state (`configs/fm_state.yaml`)
+- [ ] Flow Matching on images (`configs/fm_image.yaml`)
 - [ ] Inference-steps ablation: `scripts/eval.py --ckpt ... --infer-steps {1,2,4,8,16}`
 - [ ] Image DP with an ImageNet-pretrained encoder (`configs/dp_image_pretrained.yaml`) and a longer schedule
 - [ ] 3 training seeds per method; image DP re-evaluated on 100 episodes
