@@ -17,11 +17,13 @@ an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based)
 | BC-MLP (explicit) | state | 0.8 M | 1.5 min | 0.430 [0.372, 0.489] | 0% [0, 4] |
 | Diffusion Policy | state | 63 M | 11 min | 0.939 [0.898, 0.971] | 34% [26, 44] |
 | Diffusion Policy | image | 89 M | 32 min | 0.733 [0.683, 0.783] | 6% [2, 16] ¹ |
+| Pose estimator + Diffusion Policy (modular) ³ | image | 11 M + 63 M | 7 min + DP-state | 0.833 [0.769, 0.894] | 39% [30, 49] |
 | Flow Matching | state | 63 M | 13 min | 0.909 [0.855, 0.956] | 44% [35, 54] |
 | PPO, original reward (RL, no expert data) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
 | **PPO, fixed reward** (RL, no expert data) ² | state | 0.14 M | 43 min, 30 M steps | **1.000** [1.000, 1.000] | **100%** [96, 100] |
 
 <sub>Score CI: bootstrap; success CI: Wilson. ¹ 50 episodes. ² Same network, budget and evaluation as the original PPO; only the reward (and an entropy-bonus schedule) changed, see [Why the original PPO failed](#why-the-original-ppo-failed).
+³ A ResNet-18 trained to read the block pose from the image feeds the unchanged DP-state policy, see [Images: end-to-end vs pose estimator](#images-end-to-end-vs-pose-estimator).
 One training seed per method, on a laptop RTX 5070 (IL methods) and a 24-thread CPU (PPO's 176 simulators are CPU-bound).
 Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 
@@ -31,9 +33,10 @@ Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 </p>
 
 Letters are a compact letter display: methods sharing a letter are **not** significantly different (α = 0.05, Holm-corrected).
-On score every pair of methods is distinguishable except DP-state vs Flow Matching. On success, PPO with the fixed reward separates
-from everything (100/100 vs 44/100 for Flow Matching, Barnard p < 1e-4); DP-state and Flow Matching form the second group
-(34/100 vs 44/100, Barnard p = 0.16, not significant), and the other four are indistinguishable.
+On score, DP-state, Flow Matching and the modular pose-estimator pipeline are not distinguishable from each other; every other pair is.
+On success, PPO with the fixed reward separates from everything (100/100 vs 44/100 for Flow Matching, Barnard p < 1e-4);
+DP-state, Flow Matching and the modular pipeline form the second group (34, 44 and 39 of 100, no significant difference),
+and the other four are indistinguishable.
 
 ## Findings
 
@@ -46,14 +49,18 @@ from everything (100/100 vs 44/100 for Flow Matching, Barnard p < 1e-4); DP-stat
 3. **Images cost a lot at this budget.** Image-based DP (ResNet-18 from scratch, GroupNorm, random crops) trails the state
    version by 0.2 score after 60 epochs; its score distribution is bimodal (it either solves the task or stalls around 0.7).
    Planned ablations: ImageNet-pretrained encoder, longer training (see Roadmap).
-4. **Flow Matching is on par with Diffusion Policy, with fewer sampling steps.** Same encoder, U-Net and training budget,
+4. **Supervising the vision part fixes most of that gap.** A ResNet-18 trained separately to read the block pose off the
+   same 96×96 images (median error 2.5 px and 1.1° while the policy runs) lets the unchanged DP-state policy reach 39%
+   success, vs 6% end-to-end (Barnard p < 1e-3) and 34% with the true state (not significant). Its failures come from the
+   error tail: estimates are off by more than 10 px in 31% of closed-loop frames vs 20% of held-out dataset frames.
+5. **Flow Matching is on par with Diffusion Policy, with fewer sampling steps.** Same encoder, U-Net and training budget,
    only the objective and the sampler differ: 44% vs 34% success and 0.909 vs 0.939 score, neither difference significant
    (one training seed each). Flow Matching needs 10 network evaluations per action chunk instead of 16.
-5. **The original PPO got close but did not finish, because its reward paid it not to.** It learned to bring the block near the goal very
+6. **The original PPO got close but did not finish, because its reward paid it not to.** It learned to bring the block near the goal very
    consistently (score 0.886; at the end of training the block stops ≈5 px and ≈3° from the goal) but almost never crossed
    95% coverage (1% success). An earlier version of this README blamed the shaping terms; the real cause is the per-step
    environment reward, see below.
-6. **With the reward fixed, PPO solves every held-out episode.** 100/100 successes, in a median of 31 environment steps
+7. **With the reward fixed, PPO solves every held-out episode.** 100/100 successes, in a median of 31 environment steps
    (DP-state's successful episodes take a median of 178). It reaches 98% training success after about 5 M steps.
    The price is data: 30 M simulator steps, about 1,200× the 25.6 k frames of the demonstration dataset,
    and it is evaluated in the same simulator it was trained in (no change of physics, one training seed).
@@ -96,6 +103,28 @@ separate their effects; the return calculation above points to the reward as the
 The original reward is kept in the history (commit `51bfd43`); its training log is `results/ppo_log.csv`,
 the fixed run's is `results/ppo_fixed_log.csv`.
 
+## Images: end-to-end vs pose estimator
+
+End-to-end image DP learns its ResNet-18 features only through the diffusion loss, so it has to discover by itself that the
+block pose is what matters. The modular alternative uses the fact that the dataset stores the true state of every frame:
+
+1. a ResNet-18 (same architecture as the image encoder, GroupNorm, trained from scratch on the same 96×96 frames) regresses
+   the block pose (x, y, sin θ, cos θ) with MSE, 60 epochs, 7 minutes; 10% of the episodes are held out;
+2. at test time its estimate, plus the agent position from proprioception, replaces the true state in the input of the
+   **unchanged** DP-state policy. Nothing is fine-tuned.
+
+<p align="center"><img src="assets/vision_comparison.png" width="100%"></p>
+<p align="center"><sub>Left: same 100 held-out episodes (image DP: 50). Right: cumulative distribution of the pose error on held-out dataset frames and while the policy runs (one frame per re-planning step).</sub></p>
+
+The typical estimate is accurate (median 2.2 px and 1.1° on held-out frames, about half a pixel of the 96×96 image), and the
+median does not degrade in closed loop (2.5 px). The tail does: once the policy drives the block into situations that are rare
+in the demonstrations, large errors become more frequent, and the 14 episodes with score below 0.5 (vs 4 with the true state)
+are likely where the policy acted on a wrong pose. Possible remedies, not tried yet: train the estimator on simulator renders of
+random states instead of only the demonstration frames, and train DP-state on noisy or estimated poses so that it tolerates errors.
+
+Caveat: the labels are free here because the simulator knows the state; on a real robot they would need motion capture or
+manual annotation, which is the main reason end-to-end training is popular.
+
 ## Methods
 
 BC-MLP, Diffusion Policy and Flow Matching are **imitation learning** (IL): they are trained to copy the 206 recorded expert
@@ -122,6 +151,7 @@ All IL policies observe the last **2** frames, predict a chunk of **16** actions
 | **Flow Matching** | same encoder and U-Net; linear interpolation path, velocity regression, Euler integration with 10 steps |
 | **Training** | AdamW, 500-step warm-up + cosine decay, grad clip 1.0, EMA of weights (the EMA model is evaluated), fp16 autocast for images |
 | **PPO** | actor-critic MLP 2 × 256 (tanh), GAE(λ = 0.95), γ = 0.99, clip 0.2, 176 parallel envs; relative actions (≤ 60 px, from the 95th percentile of expert steps); (env reward − 1) + potential-based shaping (Ng et al., 1999) + success bonus; entropy bonus annealed 0.01 → 0; time-limit bootstrapping |
+| **Pose estimator** | ResNet-18 (BatchNorm → GroupNorm, from scratch) on the full 96×96 frame → x, y, sin θ, cos θ of the block; MSE, AdamW, one-cycle LR, fp16, 60 epochs, batch 128 |
 | **Statistics** | Barnard exact test (success), Mann–Whitney U (score), Holm correction, CLD (Piepho, 2004), bootstrap and Wilson CIs |
 
 ## Dataset
@@ -156,6 +186,8 @@ python scripts/train.py --config configs/dp_state.yaml --seed 0 --eval
 python scripts/train_ppo.py --config configs/ppo.yaml # lower n_proc in the config on small machines
 python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
 python scripts/eval.py --random --name random
+python scripts/train_pose.py                          # pose estimator for the modular image pipeline
+python scripts/eval.py --ckpt checkpoints/dp_state.pt --pose checkpoints/pose.pt --name dp_state_pose
 python scripts/make_report.py                         # tables, tests, plots, GIF
 pytest                                                # ~1 min on CPU
 ```
@@ -170,7 +202,7 @@ python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
 python scripts/eval.py --ckpt checkpoints/dp_state.pt   # notebook checkpoints load as-is (needs the dataset)
 ```
 
-Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `fm_state.pt`, `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
+Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `fm_state.pt`, `pose.pt` (pose estimator, used with `dp_state.pt`), `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
 Keep the IL file names: their config is read from `configs/<file name>.yaml`.
 
 ## Repository layout
@@ -185,10 +217,11 @@ src/pusht_policies/
   rl/ppo.py         PPO with a multiprocessing vector env
   training.py       shared IL training loop (EMA, AMP, cosine LR)
   evaluate.py       closed-loop evaluation protocol, videos
+  pose.py           pose estimator for the modular image pipeline
   stats.py          CIs, Barnard / Mann–Whitney, Holm, CLD, plots
-scripts/            download_data, train, train_ppo, eval, make_report, make_arch_diagrams
+scripts/            download_data, train, train_ppo, train_pose, eval, make_report, make_arch_diagrams
 notebooks/          dataset exploration, results analysis (read-only)
-results/            per-episode results.json, summary, pairwise tests, PPO training logs (original and fixed reward)
+results/            per-episode results.json, summary, pairwise tests, PPO training logs (original and fixed reward), pose errors
 assets/             figures and GIFs used in this README
 tests/              shapes, sampling, overfit checks, statistics
 third_party/        Push-T environment (git submodule)
@@ -199,6 +232,7 @@ third_party/        Push-T environment (git submodule)
 - [x] Flow Matching vs Diffusion Policy on state (`configs/fm_state.yaml`)
 - [ ] Flow Matching on images (`configs/fm_image.yaml`)
 - [ ] Inference-steps ablation: `scripts/eval.py --ckpt ... --infer-steps {1,2,4,8,16}`
+- [ ] Pose estimator trained on simulator renders of random states; DP-state trained on noisy or estimated poses
 - [ ] Image DP with an ImageNet-pretrained encoder (`configs/dp_image_pretrained.yaml`) and a longer schedule
 - [ ] 3 training seeds per method; image DP re-evaluated on 100 episodes
 - [ ] PPO ablation: reward fix and entropy schedule separately; robustness to changed physics (block mass, friction)

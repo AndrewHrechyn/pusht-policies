@@ -33,12 +33,18 @@ def make_env(render_size: int = 96):
 
 
 def get_obs(env, obs_type: str):
-    """State vector, or {"image": (3, 96, 96) uint8, "agent_pos": (2,)} for image policies."""
+    """State vector, or {"image": (3, 96, 96) uint8, "agent_pos": (2,)} for image policies.
+
+    "image+state" also returns the true state (for logging pose-estimation errors only).
+    """
     s = env._get_observation()
     if obs_type == "state":
         return s
     env.render_action = False
-    return {"image": np.moveaxis(env._render_frame("rgb_array"), -1, 0).copy(), "agent_pos": s[:2]}
+    o = {"image": np.moveaxis(env._render_frame("rgb_array"), -1, 0).copy(), "agent_pos": s[:2]}
+    if obs_type == "image+state":
+        o["state"] = s
+    return o
 
 
 def render_frame(env, size: int = 384) -> np.ndarray:

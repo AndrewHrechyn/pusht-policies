@@ -115,6 +115,56 @@ def ppo_comparison(old_csv: Path, new_csv: Path, out: Path, hover: float = 0.93,
     fig.savefig(out, dpi=120)
 
 
+def vision_comparison(res: dict, errors_json: Path, out: Path):
+    """True state vs modular (pose estimator + state policy) vs end-to-end image policy."""
+    import matplotlib.pyplot as plt
+
+    methods = [("dp_state", "true state\n(DP-state)", "#257de0"),
+               ("dp_state_pose", "pose estimator\n+ DP-state (modular)", "#f47230"),
+               ("dp_image", "end-to-end\nimage DP", "#00b894")]
+    methods = [m for m in methods if m[0] in res]
+    ink, grid = "#666666", "#e1e0d9"
+    fig, ax = plt.subplots(1, 4, figsize=(19, 4.4), gridspec_kw={"width_ratios": [1.1, 1.1, 1, 1]})
+    for i, (k, lab, c) in enumerate(methods):
+        su = np.array([r["success"] for r in res[k]], bool)
+        n, m = len(su), int(su.sum())
+        lo, hi = S.wilson_ci(m, n)
+        ax[0].bar(i, m / n, color=c, width=0.62)
+        ax[0].errorbar(i, m / n, yerr=[[max(m / n - lo, 0)], [max(hi - m / n, 0)]], color=ink, capsize=4, lw=1.2)
+        ax[0].text(i, hi + 0.03, f"{m}/{n}", ha="center", color=ink, fontsize=10)
+        sc = np.array([r["score"] for r in res[k]])
+        rng = np.random.default_rng(i)
+        ax[1].scatter(i + rng.uniform(-0.16, 0.16, n), sc, s=9, color=c, alpha=0.55, lw=0)
+        ax[1].hlines(sc.mean(), i - 0.28, i + 0.28, color="#191919", lw=2)
+    for a, t in [(ax[0], "Success rate (Wilson 95% CI)"), (ax[1], "Score per episode (black = mean)")]:
+        a.set_xticks(range(len(methods)), [m[1] for m in methods], fontsize=9.5)
+        a.set_ylim(0, 1.08)
+        a.set_title(t)
+    err = json.loads(errors_json.read_text(encoding="utf-8"))
+    for j, (key, unit, title, cap) in enumerate([("pos_px", "px", "Pose estimator: block position error", 60),
+                                                 ("ang_deg", "°", "Pose estimator: block angle error", 60)]):
+        a = ax[2 + j]
+        for part, lab, c, ls in [("val", "held-out dataset frames", "#191919", "-"),
+                                 ("closed_loop", "closed loop (policy drives)", "#f47230", "-")]:
+            if part not in err:
+                continue
+            x = np.sort(np.array(err[part][key]))
+            a.plot(x, np.arange(1, len(x) + 1) / len(x), color=c, lw=2, ls=ls,
+                   label=f"{lab}: median {np.median(x):.1f} {unit}")
+        a.set_xlim(0, cap)
+        a.set_ylim(0, 1.02)
+        a.set_xlabel(f"error, {unit}")
+        a.set_ylabel("fraction of frames ≤ error")
+        a.set_title(title)
+        a.legend(frameon=False, fontsize=9, loc="lower right")
+    for a in ax:
+        a.grid(axis="y", color=grid, lw=0.8)
+        a.set_axisbelow(True)
+        a.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+
+
 def loss_curves(loss_files: dict[str, list[float]], out: Path):
     import matplotlib.pyplot as plt
 
@@ -167,6 +217,7 @@ if __name__ == "__main__":
     p.add_argument("--gif-models", nargs="*", default=["bc_mlp", "dp_state", "ppo", "ppo_fixed"])
     p.add_argument("--ppo-log", default="results/ppo_log.csv")
     p.add_argument("--ppo-fixed-log", default="results/ppo_fixed_log.csv")
+    p.add_argument("--pose-errors", default="results/pose_errors.json")
     p.add_argument("--losses", default="results/losses.json")
     p.add_argument("--assets", default="assets")
     a = p.parse_args()
@@ -194,6 +245,8 @@ if __name__ == "__main__":
         ppo_curves(Path(a.ppo_log), out_a / "ppo_curves.png")
     if Path(a.ppo_log).exists() and Path(a.ppo_fixed_log).exists():
         ppo_comparison(Path(a.ppo_log), Path(a.ppo_fixed_log), out_a / "ppo_comparison.png")
+    if "dp_state_pose" in res and Path(a.pose_errors).exists():
+        vision_comparison(res, Path(a.pose_errors), out_a / "vision_comparison.png")
     if Path(a.losses).exists():
         loss_curves(json.loads(Path(a.losses).read_text()), out_a / "loss_curves.png")
 
