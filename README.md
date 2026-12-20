@@ -142,8 +142,18 @@ python scripts/make_report.py                         # tables, tests, plots, GI
 pytest                                                # ~1 min on CPU
 ```
 
-Pretrained checkpoints: _Hugging Face Hub link here_. Download them into `checkpoints/` and run
-`python scripts/eval.py --ckpt checkpoints/dp_state.pt` (checkpoints from the original notebook load as-is).
+Pretrained checkpoints for every method in the results table are on the Hugging Face Hub:
+**[huggingface.co/Hre4ka/pusht-policies](https://huggingface.co/Hre4ka/pusht-policies)** (~610 MB in total).
+
+```bash
+pip install -U huggingface_hub
+hf download Hre4ka/pusht-policies --local-dir checkpoints
+python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
+python scripts/eval.py --ckpt checkpoints/dp_state.pt   # notebook checkpoints load as-is (needs the dataset)
+```
+
+Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
+Keep the IL file names: their config is read from `configs/<file name>.yaml`.
 
 ## Repository layout
 
