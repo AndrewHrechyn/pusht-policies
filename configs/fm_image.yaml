@@ -1,0 +1,7 @@
+name: fm_image
+policy: flow_matching
+obs_type: image
+horizons: {obs: 2, pred: 16, act: 8}
+model: {infer_steps: 10, unet_dims: [256, 512, 1024], pretrained_resnet: false, t_sampling: uniform}
+train: {epochs: 60, batch_size: 64, lr: 1.0e-4, weight_decay: 1.0e-6, ema_decay: 0.995, amp: true}
+eval: {episodes: 100, max_steps: 300, seed_start: 100000, n_videos: 8}

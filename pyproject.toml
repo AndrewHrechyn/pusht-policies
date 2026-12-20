@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pusht-policies"
+version = "0.1.0"
+description = "BC, Diffusion Policy, Flow Matching and PPO on Push-T, implemented from scratch"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "torch>=2.1",
+  "torchvision",
+  "numpy",
+  "scipy>=1.7",          # barnard_exact
+  "pandas",
+  "matplotlib",
+  "pyyaml",
+  "zarr<3",
+  "numcodecs",
+  "imageio[ffmpeg]",
+  "opencv-python",
+  "pillow",
+  # Push-T environment (third_party/push_t_lab)
+  "pymunk<7",
+  "gym==0.26.2",
+  "pygame",
+  "shapely",
+  "scikit-image",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "jupyter"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]

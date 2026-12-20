@@ -1,0 +1,157 @@
+"""Build the report from results/results.json: tables, statistical tests, plots and GIFs.
+
+  python scripts/make_report.py
+  python scripts/make_report.py --models random bc_mlp dp_state dp_image ppo --videos videos
+
+Writes results/summary.csv, results/pairwise.csv, results/stats.md and assets/*.png|gif.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from pusht_policies import stats as S  # noqa: E402
+
+
+def fmt_p(p: float) -> str:
+    return "<1e-4" if p < 1e-4 else f"{p:.4f}"
+
+
+def write_stats_md(summary: pd.DataFrame, pairs: pd.DataFrame, let_s, let_c, path: Path):
+    L = ["# Statistical comparison", "",
+         "Score = max coverage/0.95 per episode; success = coverage > 95%. "
+         "Same held-out seeds (100000+) for every method.", "",
+         "| model | episodes | mean score [95% bootstrap CI] | CLD (score) | success [95% Wilson CI] | CLD (success) |",
+         "|---|---|---|---|---|---|"]
+    for m, r in summary.iterrows():
+        L.append(f"| {m} | {int(r.episodes)} | {r.mean_score:.3f} [{r.score_ci_lo:.3f}, {r.score_ci_hi:.3f}] | "
+                 f"{let_c[m]} | {r.success_rate:.2f} [{r.success_ci_lo:.2f}, {r.success_ci_hi:.2f}] | {let_s[m]} |")
+    L += ["", "Methods sharing a letter are not significantly different (α = 0.05, Holm-corrected).", "",
+          "## Pairwise tests", "",
+          "| A | B | success A | success B | Barnard p | Barnard p (Holm) | score A | score B | Mann-Whitney p (Holm) |",
+          "|---|---|---|---|---|---|---|---|---|"]
+    for r in pairs.itertuples():
+        L.append(f"| {r.a} | {r.b} | {r.success_a:.2f} | {r.success_b:.2f} | {fmt_p(r.p_barnard)} | "
+                 f"{fmt_p(r.p_barnard_holm)} | {r.score_a:.3f} | {r.score_b:.3f} | {fmt_p(r.p_mannwhitney_holm)} |")
+    path.write_text("\n".join(L) + "\n")
+
+
+def ppo_curves(log_csv: Path, out: Path):
+    import matplotlib.pyplot as plt
+
+    d = pd.read_csv(log_csv)
+    L = d.dropna(subset=["score"])
+    fig, ax = plt.subplots(1, 3, figsize=(15, 3.8))
+    x = L["timesteps"] / 1e6
+    ax[0].plot(x, L["score"], alpha=0.25)
+    ax[0].plot(x, L["score"].rolling(20, min_periods=1).mean())
+    ax[0].set_title("PPO train score (max coverage/0.95)")
+    ax[0].set_ylim(0, 1)
+    ax[1].plot(x, L["success"], alpha=0.25, color="g")
+    ax[1].plot(x, L["success"].rolling(20, min_periods=1).mean(), color="g")
+    ax[1].set_title("PPO train success rate")
+    ax[1].set_ylim(0, 1)
+    dd = d.dropna(subset=["final_d_bg"])
+    ax[2].plot(dd["timesteps"] / 1e6, dd["final_d_bg"].rolling(20, min_periods=1).mean(), label="block→goal, px")
+    a2 = ax[2].twinx()
+    a2.plot(dd["timesteps"] / 1e6, np.degrees(dd["final_ang"]).rolling(20, min_periods=1).mean(), "C2",
+            label="angle error, °")
+    ax[2].set_title("final block→goal distance (blue, px) / angle error (green, °)")
+    for a in ax:
+        a.set_xlabel("env steps, M")
+        a.spines[["top"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+
+
+def loss_curves(loss_files: dict[str, list[float]], out: Path):
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(6, 3.8))
+    for n, l in loss_files.items():
+        ax.plot(range(1, len(l) + 1), l, label=n)
+    ax.set_yscale("log")
+    ax.set_xlabel("epoch")
+    ax.set_ylabel("train loss (EMA not applied)")
+    ax.set_title("Training loss (MSE on actions for BC, on noise for DP)")
+    ax.legend()
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+
+
+def side_by_side_gif(videos: dict[str, Path], out: Path, size: int = 224, fps: int = 10, max_frames: int = 160):
+    """Tile several mp4 rollouts horizontally with a label above each; pad with the last frame."""
+    import cv2
+    import imageio.v2 as imageio
+    from PIL import Image
+
+    clips = {}
+    for label, v in videos.items():
+        r = imageio.get_reader(v)
+        clips[label] = [cv2.resize(f, (size, size), interpolation=cv2.INTER_AREA) for f in r]
+        r.close()
+    n = min(max(len(c) for c in clips.values()), max_frames)
+    frames = []
+    for i in range(n):
+        tiles = []
+        for label, c in clips.items():
+            f = c[min(i, len(c) - 1)].copy()
+            bar = np.full((28, size, 3), 255, np.uint8)
+            cv2.putText(bar, label, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (30, 30, 30), 1, cv2.LINE_AA)
+            tiles.append(np.vstack([bar, f]))
+            tiles.append(np.full((size + 28, 4, 3), 255, np.uint8))
+        frames.append(np.hstack(tiles[:-1]))
+    pal = Image.fromarray(frames[len(frames) // 2]).quantize(colors=64, method=Image.Quantize.MEDIANCUT)
+    imgs = [Image.fromarray(f).quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
+    imgs[0].save(out, save_all=True, append_images=imgs[1:], duration=int(1000 / fps), loop=0)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--results", default="results/results.json")
+    p.add_argument("--models", nargs="*", help="subset / order of models (default: all)")
+    p.add_argument("--videos", default="videos", help="mp4 dir for GIFs (skipped if missing)")
+    p.add_argument("--gif-seed", type=int, default=100000)
+    p.add_argument("--gif-models", nargs="*", default=["bc_mlp", "dp_state", "ppo"])
+    p.add_argument("--ppo-log", default="results/ppo_log.csv")
+    p.add_argument("--losses", default="results/losses.json")
+    p.add_argument("--assets", default="assets")
+    a = p.parse_args()
+
+    res = json.loads(Path(a.results).read_text())
+    if a.models:
+        res = {m: res[m] for m in a.models}
+    out_r, out_a = Path(a.results).parent, Path(a.assets)
+    out_a.mkdir(parents=True, exist_ok=True)
+
+    summary = S.summary_table(res)
+    pairs = S.pairwise_tests(res)
+    means = summary["mean_score"].to_dict()
+    let_c = S.letters_from_pairs(pairs, "p_mannwhitney_holm", means)
+    let_s = S.letters_from_pairs(pairs, "p_barnard_holm", summary["success_rate"].to_dict())
+    summary.round(4).to_csv(out_r / "summary.csv")
+    pairs.round(6).to_csv(out_r / "pairwise.csv", index=False)
+    write_stats_md(summary, pairs, let_s, let_c, out_r / "stats.md")
+    print(summary.round(3).to_string())
+    print(pairs[["a", "b", "p_barnard_holm", "p_mannwhitney_holm"]].round(4).to_string(index=False))
+
+    S.violin_plot(res, out_a / "violin.png", let_c)
+    S.success_plot(res, out_a / "success.png", let_s)
+    if Path(a.ppo_log).exists():
+        ppo_curves(Path(a.ppo_log), out_a / "ppo_curves.png")
+    if Path(a.losses).exists():
+        loss_curves(json.loads(Path(a.losses).read_text()), out_a / "loss_curves.png")
+
+    vdir = Path(a.videos)
+    if vdir.is_dir():
+        vids = {m: vdir / f"{m}_seed{a.gif_seed}.mp4" for m in a.gif_models}
+        vids = {m: v for m, v in vids.items() if v.exists()}
+        if len(vids) >= 2:
+            side_by_side_gif(vids, out_a / "rollouts.gif")
+            print("wrote", out_a / "rollouts.gif")
+    print("report written to", out_r, "and", out_a)

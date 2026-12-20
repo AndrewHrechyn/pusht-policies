@@ -1,0 +1,143 @@
+# Push-T: Behaviour Cloning vs Diffusion Policy vs PPO
+
+Imitation learning and reinforcement learning on the **Push-T** manipulation benchmark, implemented from scratch in PyTorch:
+an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based), a **Flow Matching** policy, and **PPO** trained without any demonstrations. Every method is evaluated with the same protocol and compared with proper statistics (Barnard exact test, Mann–Whitney U, Holm correction, compact letter display).
+
+<p align="center"><img src="assets/rollouts.gif" alt="BC-MLP, Diffusion Policy and PPO on the same held-out seed"></p>
+<p align="center"><sub>Same held-out start state (seed 100000). Green T = goal pose, red cross = commanded agent target.</sub></p>
+
+## Results
+
+100 held-out episodes per method (seeds 100000–100099, never seen in training), 300 env steps max.
+**Score** = max coverage / 0.95 over the episode (clipped to 1); **success** = coverage > 95%.
+
+| Method | Obs | Params | Train time | Mean score [95% CI] | Success [95% CI] |
+|---|---|---|---|---|---|
+| Random | – | – | – | 0.115 [0.087, 0.145] | 0% [0, 4] |
+| BC-MLP (explicit) | state | 0.8 M | 1.5 min | 0.430 [0.372, 0.489] | 0% [0, 4] |
+| **Diffusion Policy** | state | 63 M | 11 min | **0.939** [0.898, 0.971] | **34%** [26, 44] |
+| Diffusion Policy | image | 89 M | 32 min | 0.733 [0.683, 0.783] | 6% [2, 16] ¹ |
+| PPO (no demos) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
+
+<sub>Score CI: bootstrap; success CI: Wilson. ¹ 50 episodes. Training on a single consumer GPU, one training seed per method.
+Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
+
+<p align="center">
+  <img src="assets/violin.png" width="49%">
+  <img src="assets/success.png" width="49%">
+</p>
+
+Letters are a compact letter display: methods sharing a letter are **not** significantly different (α = 0.05, Holm-corrected).
+On score every method is distinguishable from every other; on success only state-based Diffusion Policy separates from the rest
+(e.g. DP-state vs PPO: 34/100 vs 1/100, Barnard p < 1e-4).
+
+## Findings
+
+1. **Multimodality breaks explicit BC.** Experts go around the T on either side; an MSE regressor averages the modes and
+   pushes the block into nowhere (score 0.43, 0 successes). Same data, same horizons, but a generative action head
+   (Diffusion Policy) gets 0.94: the gap is the action distribution, not the network size or the data.
+2. **Most failures are near misses.** 59% of DP-state episodes reach coverage ≥ 85.5% (score ≥ 0.9) without crossing 95%
+   before the 300-step limit; the score distribution is a spike near 1.0. Success rate is a much harsher (and more
+   honest) metric than mean score here.
+3. **Images cost a lot at this budget.** Image-based DP (ResNet-18 from scratch, GroupNorm, random crops) trails the state
+   version by 0.2 score after 60 epochs; its score distribution is bimodal (it either solves the task or stalls around 0.7).
+   Planned ablations: ImageNet-pretrained encoder, longer training (see Roadmap).
+4. **PPO gets close but does not finish.** With potential-based shaping, PPO learns to bring the block near the goal very
+   consistently (tightest distribution, score 0.886; at the end of training the block stops ≈5 px and ≈3° from the goal),
+   but almost never achieves the last few percent of coverage (1% success): shaping rewards distance and angle, while success requires precise final alignment. It also needs
+   30 M environment steps, about 1,200× the 25.6 k frames of the demonstration dataset.
+
+<p align="center"><img src="assets/ppo_curves.png" width="95%"></p>
+
+## Methods
+
+All IL policies observe the last **2** frames, predict a chunk of **16** actions and execute **8** before re-planning
+(receding horizon). Actions are absolute agent targets in [0, 512]², min-max normalised to [-1, 1].
+
+| | |
+|---|---|
+| **BC-MLP** | 4 × 512 MLP (LayerNorm, Mish, dropout 0.1), MSE on the whole action chunk |
+| **Diffusion Policy** | 1-D conditional U-Net (256-512-1024) with FiLM conditioning, cosine noise schedule (T = 100), ε-prediction, deterministic DDIM sampling with 16 steps and x₀ clipping |
+| **Image encoder** | ResNet-18 with BatchNorm → GroupNorm, random 84×84 crops (centre crop at test), features concatenated with agent position |
+| **Flow Matching** | same encoder and U-Net; linear interpolation path, velocity regression, Euler integration with 10 steps |
+| **Training** | AdamW, 500-step warm-up + cosine decay, grad clip 1.0, EMA of weights (the EMA model is evaluated), fp16 autocast for images |
+| **PPO** | actor-critic MLP 2 × 256 (tanh), GAE(λ = 0.95), γ = 0.99, clip 0.2, 176 parallel envs; relative actions (≤ 60 px, from the 95th percentile of expert steps); env reward + potential-based shaping (Ng et al., 1999) + success bonus; time-limit bootstrapping |
+| **Statistics** | Barnard exact test (success), Mann–Whitney U (score), Holm correction, CLD (Piepho, 2004), bootstrap and Wilson CIs |
+
+## Dataset
+
+The expert demonstrations come from the Diffusion Policy release:
+**https://diffusion-policy.cs.columbia.edu/data/training/** (file `pusht.zip`, ~31 MB;
+206 episodes, 25,650 frames with 96×96 images, 5-D states and 2-D actions).
+
+The dataset is not stored in this repository. To get it, either
+
+- run `python scripts/download_data.py`, which downloads and extracts it automatically, or
+- download `pusht.zip` from the link above by hand and extract it into `data/`.
+
+Either way you should end up with:
+
+```
+data/
+└── pusht/
+    └── pusht_cchi_v7_replay.zarr/
+```
+
+Any other location works too: pass `--data path/to/pusht_cchi_v7_replay.zarr` to `scripts/train.py` / `scripts/eval.py`.
+
+## Quick start
+
+```bash
+git clone --recurse-submodules https://github.com/AndrewHrechyn/pusht-policies && cd pusht-policies
+pip install -e ".[dev]"
+python scripts/download_data.py                       # Push-T dataset -> data/ (see Dataset)
+
+python scripts/train.py --config configs/dp_state.yaml --seed 0 --eval
+python scripts/train_ppo.py --config configs/ppo.yaml # lower n_proc in the config on small machines
+python scripts/eval.py --ppo checkpoints/ppo.pt --name ppo
+python scripts/eval.py --random --name random
+python scripts/make_report.py                         # tables, tests, plots, GIF
+pytest                                                # ~1 min on CPU
+```
+
+Pretrained checkpoints: _Hugging Face Hub link here_. Download them into `checkpoints/` and run
+`python scripts/eval.py --ckpt checkpoints/dp_state.pt` (checkpoints from the original notebook load as-is).
+
+## Repository layout
+
+```
+configs/            one YAML per experiment (horizons, model, training, evaluation)
+src/pusht_policies/
+  data.py           zarr loading, normalisation, windowed dataset
+  encoders.py       state / ResNet-18 image encoders
+  nets.py           conditional 1-D U-Net
+  policies/         bc_mlp.py, diffusion.py, flow_matching.py (+ registry)
+  rl/ppo.py         PPO with a multiprocessing vector env
+  training.py       shared IL training loop (EMA, AMP, cosine LR)
+  evaluate.py       closed-loop evaluation protocol, videos
+  stats.py          CIs, Barnard / Mann–Whitney, Holm, CLD, plots
+scripts/            download_data, train, train_ppo, eval, make_report
+notebooks/          dataset exploration, results analysis (read-only)
+results/            per-episode results.json, summary, pairwise tests, PPO log
+assets/             figures and GIFs used in this README
+tests/              shapes, sampling, overfit checks, statistics
+third_party/        Push-T environment (git submodule)
+```
+
+## Roadmap
+
+- [ ] Flow Matching vs Diffusion Policy on state and images (`configs/fm_state.yaml`, `fm_image.yaml`) — implemented and tested, not yet trained at full budget
+- [ ] Inference-steps ablation: `scripts/eval.py --ckpt ... --infer-steps {1,2,4,8,16}`
+- [ ] Image DP with an ImageNet-pretrained encoder (`configs/dp_image_pretrained.yaml`) and a longer schedule
+- [ ] 3 training seeds per method; image DP re-evaluated on 100 episodes
+- [ ] PPO fine-tuning of a BC / DP initialisation
+
+## Acknowledgements
+
+- Push-T environment and dataset: C. Chi et al., *Diffusion Policy: Visuomotor Policy Learning via Action Diffusion*, RSS 2023; environment wrapper from [push_t_lab](https://github.com/YaroslavHladun/push_t_lab).
+- Y. Lipman et al., *Flow Matching for Generative Modeling*, ICLR 2023.
+- J. Schulman et al., *Proximal Policy Optimization Algorithms*, 2017.
+- A. Ng, D. Harada, S. Russell, *Policy invariance under reward transformations*, ICML 1999.
+- H.-P. Piepho, *An algorithm for a letter-based representation of all-pairwise comparisons*, 2004.
+
+Built as a lab project for an ML-for-robotics course, then extended.
