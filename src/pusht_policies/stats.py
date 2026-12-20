@@ -155,7 +155,7 @@ def success_plot(results: dict[str, list[dict]], path=None, letters: dict[str, s
     names = list(results)
     rates = [su[n].mean() for n in names]
     ci = [wilson_ci(int(su[n].sum()), len(su[n])) for n in names]
-    err = np.array([[r - lo for r, (lo, _) in zip(rates, ci)], [hi - r for r, (_, hi) in zip(rates, ci)]])
+    err = np.clip([[r - lo for r, (lo, _) in zip(rates, ci)], [hi - r for r, (_, hi) in zip(rates, ci)]], 0, None)  # float rounding at 0% / 100%
     fig, ax = plt.subplots(figsize=(1.6 * len(names) + 2, 4.2))
     ax.bar(names, rates, yerr=err, capsize=4, color="#55A868", alpha=0.8)
     for i, n in enumerate(names):

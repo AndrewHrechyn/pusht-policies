@@ -37,7 +37,7 @@ def write_stats_md(summary: pd.DataFrame, pairs: pd.DataFrame, let_s, let_c, pat
     for r in pairs.itertuples():
         L.append(f"| {r.a} | {r.b} | {r.success_a:.2f} | {r.success_b:.2f} | {fmt_p(r.p_barnard)} | "
                  f"{fmt_p(r.p_barnard_holm)} | {r.score_a:.3f} | {r.score_b:.3f} | {fmt_p(r.p_mannwhitney_holm)} |")
-    path.write_text("\n".join(L) + "\n")
+    path.write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
 def ppo_curves(log_csv: Path, out: Path):
@@ -65,6 +65,53 @@ def ppo_curves(log_csv: Path, out: Path):
         a.set_xlabel("env steps, M")
         a.spines[["top"]].set_visible(False)
     fig.tight_layout()
+    fig.savefig(out, dpi=120)
+
+
+def ppo_comparison(old_csv: Path, new_csv: Path, out: Path, hover: float = 0.93, gamma: float = 0.99):
+    """Original vs fixed PPO reward: why hovering paid more, and what it did to training."""
+    import matplotlib.pyplot as plt
+
+    c_old, c_new, ink = "#f47230", "#257de0", "#666666"
+    old, new = "original reward", "fixed reward"
+    fig, ax = plt.subplots(1, 4, figsize=(18, 4))
+
+    # discounted return of the two options near the goal (shaping adds the same amount to both)
+    ret = {old: (hover / (1 - gamma), 1 + 20), new: ((hover - 1) / (1 - gamma), 0 + 20)}
+    for k, (name, c) in enumerate([(old, c_old), (new, c_new)]):
+        xs = [k * 2.6, k * 2.6 + 1]
+        ax[0].bar(xs, ret[name], width=0.9, color=c)
+        for x, v in zip(xs, ret[name]):
+            ax[0].annotate(f"{v:.0f}", (x, v), (0, 4 if v >= 0 else -4), textcoords="offset points",
+                           ha="center", va="bottom" if v >= 0 else "top", color=ink)
+    ax[0].axhline(0, color=ink, lw=0.8)
+    ax[0].set_xticks([0, 1, 2.6, 3.6], ["hover", "finish"] * 2)
+    ax[0].set_ylim(-18, 108)
+    ax[0].set_title(f"Discounted return near the goal\n(computed, hovering at score {hover})")
+
+    for csv, name, c in [(old_csv, old, c_old), (new_csv, new, c_new)]:
+        d = pd.read_csv(csv)
+        e = d[d["episodes"] > 0]
+        x, w = e["timesteps"] / 1e6, e["episodes"].rolling(20, min_periods=1).sum()
+        for a, col in [(ax[1], "success"), (ax[2], "score")]:   # episode-weighted rolling mean
+            a.plot(x, (e[col] * e["episodes"]).rolling(20, min_periods=1).sum() / w, color=c, lw=2, label=name)
+        # entropy of a 2-D Gaussian with equal stds -> std in px (MAX_DELTA = 60)
+        std = np.exp(d["entropy"] / 2 - 0.5 * np.log(2 * np.pi * np.e)) * 60
+        ax[3].plot(d["timesteps"] / 1e6, std, color=c, lw=2, label=name)
+    ax[1].set_title("Training success rate\n(20-update mean)")
+    ax[2].set_title("Training score\n(20-update mean)")
+    ax[3].set_title("Action noise (policy std), px")
+    ax[1].set_ylim(0, 1.02)
+    ax[2].set_ylim(0, 1.02)
+    ax[3].set_ylim(0)
+    for a in ax[1:]:
+        a.set_xlabel("env steps, M")
+        a.grid(axis="y", color="#e1e0d9", lw=0.8)
+    for a in ax:
+        a.set_axisbelow(True)
+        a.spines[["top", "right"]].set_visible(False)
+    fig.legend(*ax[1].get_legend_handles_labels(), loc="lower center", ncol=2, frameon=False)
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
     fig.savefig(out, dpi=120)
 
 
@@ -117,8 +164,9 @@ if __name__ == "__main__":
     p.add_argument("--models", nargs="*", help="subset / order of models (default: all)")
     p.add_argument("--videos", default="videos", help="mp4 dir for GIFs (skipped if missing)")
     p.add_argument("--gif-seed", type=int, default=100000)
-    p.add_argument("--gif-models", nargs="*", default=["bc_mlp", "dp_state", "ppo"])
+    p.add_argument("--gif-models", nargs="*", default=["bc_mlp", "dp_state", "ppo", "ppo_fixed"])
     p.add_argument("--ppo-log", default="results/ppo_log.csv")
+    p.add_argument("--ppo-fixed-log", default="results/ppo_fixed_log.csv")
     p.add_argument("--losses", default="results/losses.json")
     p.add_argument("--assets", default="assets")
     a = p.parse_args()
@@ -144,6 +192,8 @@ if __name__ == "__main__":
     S.success_plot(res, out_a / "success.png", let_s)
     if Path(a.ppo_log).exists():
         ppo_curves(Path(a.ppo_log), out_a / "ppo_curves.png")
+    if Path(a.ppo_log).exists() and Path(a.ppo_fixed_log).exists():
+        ppo_comparison(Path(a.ppo_log), Path(a.ppo_fixed_log), out_a / "ppo_comparison.png")
     if Path(a.losses).exists():
         loss_curves(json.loads(Path(a.losses).read_text()), out_a / "loss_curves.png")
 

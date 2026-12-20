@@ -19,8 +19,8 @@ if __name__ == "__main__":  # required for multiprocessing with spawn (Windows /
     p.add_argument("--steps", type=int)
     p.add_argument("--n-proc", type=int)
     p.add_argument("--envs-per-proc", type=int)
-    p.add_argument("--ckpt", default="checkpoints/ppo.pt")
-    p.add_argument("--log", default="results/ppo_log.csv")
+    p.add_argument("--ckpt", default="checkpoints/ppo_fixed.pt")
+    p.add_argument("--log", default="results/ppo_fixed_log.csv")
     a = p.parse_args()
 
     c = load_config(a.config)
@@ -28,4 +28,5 @@ if __name__ == "__main__":  # required for multiprocessing with spawn (Windows /
     if dev == "cuda" and not torch.cuda.is_available():
         dev = "cpu"
     ppo.train(a.steps or c["steps"], a.n_proc or c["n_proc"], a.envs_per_proc or c["envs_per_proc"],
-              c["rollout"], a.ckpt, a.log, dev, c["ent_coef"], c["gamma"])
+              c["rollout"], a.ckpt, a.log, dev, c["ent_coef"], c["gamma"],
+              c.get("ent_coef_final", c["ent_coef"]))

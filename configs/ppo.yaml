@@ -4,7 +4,8 @@ steps: 30000000
 n_proc: 22            # worker processes; lower this on machines with fewer cores
 envs_per_proc: 8      # 22 x 8 = 176 parallel Push-T envs
 rollout: 128
-ent_coef: 0.01
+ent_coef: 0.01        # entropy bonus, annealed linearly to ent_coef_final
+ent_coef_final: 0.0
 gamma: 0.99
 device: cuda          # falls back to cpu if CUDA is unavailable
 eval: {episodes: 100, max_steps: 300, seed_start: 100000, n_videos: 8}

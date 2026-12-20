@@ -1,7 +1,8 @@
 """PPO for Push-T (state-based), trained from scratch without demonstrations.
 
 Run:  python scripts/train_ppo.py --config configs/ppo.yaml
-Outputs: checkpoints/ppo.pt, results/ppo_log.csv
+Outputs: checkpoints/ppo_fixed.pt, results/ppo_fixed_log.csv
+(results/ppo_log.csv is the run with the original reward, see the README)
 
 Lives in a module (not a notebook) because multiprocessing with `spawn` (Windows, macOS)
 can only import worker code from an importable module.
@@ -11,9 +12,11 @@ Setup:
     with relative positions agent->block, block->goal and sin/cos of angles, plus deltas;
   * action: offset of the agent target from the agent position, up to MAX_DELTA px
     (expert data: 95% of offsets < 55 px), then clipped to [0, 512];
-  * reward: env reward (coverage / 0.95) + potential-based shaping (block->goal distance,
-    angle error, agent->block distance) + success bonus. Potential-based shaping keeps the
-    optimal policy unchanged (Ng et al., 1999);
+  * reward: (env reward - 1) + potential-based shaping (block->goal distance, angle error,
+    agent->block distance) + success bonus. Env reward is coverage / 0.95 in [0, 1] at every
+    step and success ends the episode, so without the -1 hovering just below the threshold
+    (~0.93 / (1 - gamma) = 93) would pay more than finishing (1 + 20). Potential-based shaping
+    keeps the optimal policy unchanged (Ng et al., 1999);
   * episode: up to 300 steps (as in evaluation), success = coverage > 95% (env done).
 """
 import os, time, multiprocessing as mp
@@ -78,7 +81,7 @@ class PushTTask:
         s1 = self.env._get_observation()
         self.prev, self.s, self.t = s0, s1, self.t + 1
         self.best = max(self.best, float(r_env))
-        r = r_env + 10.0 * (self.gamma * potential(s1) * (not done) - potential(s0)) + 20.0 * done
+        r = (r_env - 1.0) + 10.0 * (self.gamma * potential(s1) * (not done) - potential(s0)) + 20.0 * done
         trunc = (not done) and self.t >= MAX_STEPS
         info = {"score": self.best, "success": bool(done),
                 "d_bg": float(np.linalg.norm(s1[2:4] - GOAL[:2])), "ang": float(abs(angdiff(s1[4], GOAL[2])))}
@@ -183,7 +186,8 @@ def load_policy(path, device="cpu"):
     return m.to(device).eval()
 
 
-def train(steps, n_proc, envs_per_proc, rollout, out_ckpt, out_log, device, ent_coef=0.01, gamma=0.99):
+def train(steps, n_proc, envs_per_proc, rollout, out_ckpt, out_log, device, ent_coef=0.01, gamma=0.99,
+          ent_coef_final=0.0):
     import torch, torch.nn as nn
     lam, clip, epochs, n_mb = 0.95, 0.2, 10, 8
     lr0, vf_coef = 3e-4, 0.5
@@ -209,6 +213,7 @@ def train(steps, n_proc, envs_per_proc, rollout, out_ckpt, out_log, device, ent_
     for u in range(n_updates):
         for g in opt.param_groups:
             g["lr"] = lr0 * (1 - u / n_updates)
+        ent_c = ent_coef + (ent_coef_final - ent_coef) * u / n_updates   # anneal exploration
         B_obs = np.zeros((rollout, N, OBS_DIM), np.float32)
         B_act = np.zeros((rollout, N, ACT_DIM), np.float32)
         B_logp, B_rew, B_val, B_done = (np.zeros((rollout, N), np.float32) for _ in range(4))
@@ -267,7 +272,7 @@ def train(steps, n_proc, envs_per_proc, rollout, out_ckpt, out_log, device, ent_
                 pl = -torch.min(ratio * A, ratio.clamp(1 - clip, 1 + clip) * A).mean()
                 vl = 0.5 * (model.value(o_[idx]) - ret_[idx]).pow(2).mean()
                 ent = d.entropy().sum(-1).mean()
-                loss = pl + vf_coef * vl - ent_coef * ent
+                loss = pl + vf_coef * vl - ent_c * ent
                 opt.zero_grad(); loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), 0.5); opt.step()
                 with torch.no_grad():

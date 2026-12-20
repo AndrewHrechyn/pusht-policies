@@ -1,9 +1,9 @@
 # Push-T: Behaviour Cloning vs Diffusion Policy vs PPO
 
 Imitation learning and reinforcement learning on the **Push-T** manipulation benchmark, implemented from scratch in PyTorch:
-an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based), a **Flow Matching** policy, and **PPO** trained without any demonstrations. Every method is evaluated with the same protocol and compared with proper statistics (Barnard exact test, Mann–Whitney U, Holm correction, compact letter display).
+an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based), a **Flow Matching** policy (implemented, not yet trained), and **PPO** trained without any demonstrations. Every evaluated method is evaluated with the same protocol and compared with proper statistics (Barnard exact test, Mann–Whitney U, Holm correction, compact letter display).
 
-<p align="center"><img src="assets/rollouts.gif" alt="BC-MLP, Diffusion Policy and PPO on the same held-out seed"></p>
+<p align="center"><img src="assets/rollouts.gif" alt="BC-MLP, Diffusion Policy, PPO with the original reward and PPO with the fixed reward on the same held-out seed"></p>
 <p align="center"><sub>Same held-out start state (seed 100000). Green T = goal pose, red cross = commanded agent target.</sub></p>
 
 ## Results
@@ -15,11 +15,13 @@ an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based)
 |---|---|---|---|---|---|
 | Random | – | – | – | 0.115 [0.087, 0.145] | 0% [0, 4] |
 | BC-MLP (explicit) | state | 0.8 M | 1.5 min | 0.430 [0.372, 0.489] | 0% [0, 4] |
-| **Diffusion Policy** | state | 63 M | 11 min | **0.939** [0.898, 0.971] | **34%** [26, 44] |
+| Diffusion Policy | state | 63 M | 11 min | 0.939 [0.898, 0.971] | 34% [26, 44] |
 | Diffusion Policy | image | 89 M | 32 min | 0.733 [0.683, 0.783] | 6% [2, 16] ¹ |
-| PPO (no demos) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
+| PPO, original reward (no demos) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
+| **PPO, fixed reward** (no demos) ² | state | 0.14 M | 43 min, 30 M steps | **1.000** [1.000, 1.000] | **100%** [96, 100] |
 
-<sub>Score CI: bootstrap; success CI: Wilson. ¹ 50 episodes. Training on a single consumer GPU, one training seed per method.
+<sub>Score CI: bootstrap; success CI: Wilson. ¹ 50 episodes. ² Same network, budget and evaluation as the original PPO; only the reward (and an entropy-bonus schedule) changed, see [Why the original PPO failed](#why-the-original-ppo-failed).
+Training on a single consumer GPU, one training seed per method.
 Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 
 <p align="center">
@@ -28,8 +30,8 @@ Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 </p>
 
 Letters are a compact letter display: methods sharing a letter are **not** significantly different (α = 0.05, Holm-corrected).
-On score every method is distinguishable from every other; on success only state-based Diffusion Policy separates from the rest
-(e.g. DP-state vs PPO: 34/100 vs 1/100, Barnard p < 1e-4).
+On score every method is distinguishable from every other. On success, PPO with the fixed reward separates from everything
+(100/100 vs 34/100 for DP-state, Barnard p < 1e-4), DP-state separates from the rest, and the other four are indistinguishable.
 
 ## Findings
 
@@ -42,12 +44,52 @@ On score every method is distinguishable from every other; on success only state
 3. **Images cost a lot at this budget.** Image-based DP (ResNet-18 from scratch, GroupNorm, random crops) trails the state
    version by 0.2 score after 60 epochs; its score distribution is bimodal (it either solves the task or stalls around 0.7).
    Planned ablations: ImageNet-pretrained encoder, longer training (see Roadmap).
-4. **PPO gets close but does not finish.** With potential-based shaping, PPO learns to bring the block near the goal very
-   consistently (tightest distribution, score 0.886; at the end of training the block stops ≈5 px and ≈3° from the goal),
-   but almost never achieves the last few percent of coverage (1% success): shaping rewards distance and angle, while success requires precise final alignment. It also needs
-   30 M environment steps, about 1,200× the 25.6 k frames of the demonstration dataset.
+4. **The original PPO got close but did not finish, because its reward paid it not to.** It learned to bring the block near the goal very
+   consistently (score 0.886; at the end of training the block stops ≈5 px and ≈3° from the goal) but almost never crossed
+   95% coverage (1% success). An earlier version of this README blamed the shaping terms; the real cause is the per-step
+   environment reward, see below.
+5. **With the reward fixed, PPO solves every held-out episode.** 100/100 successes, in a median of 31 environment steps
+   (DP-state's successful episodes take a median of 178). It reaches 98% training success after about 5 M steps.
+   The price is data: 30 M simulator steps, about 1,200× the 25.6 k frames of the demonstration dataset,
+   and it is evaluated in the same simulator it was trained in (no change of physics, one training seed).
 
 <p align="center"><img src="assets/ppo_curves.png" width="95%"></p>
+<p align="center"><sub>Original reward: training curves of the run reported in the first PPO row.</sub></p>
+
+## Why the original PPO failed
+
+The original reward was
+
+```python
+r = r_env + 10 * shaping + 20 * done
+```
+
+where `r_env` = coverage / 0.95 is paid **at every step** and `done` (coverage > 95%) **ends the episode**.
+PPO maximises the discounted sum of rewards, so near the goal it compares two options (γ = 0.99):
+
+| Option | Original reward | Fixed reward: `(r_env − 1) + 10 * shaping + 20 * done` |
+|---|---|---|
+| hover at score ≈ 0.93 (coverage ≈ 88%), never finish | 0.93 / (1 − γ) ≈ **93** | (0.93 − 1) / (1 − γ) ≈ **−7** |
+| cross 95% and end the episode | 1 + 20 = **21** | 0 + 20 = **20** |
+
+With the original reward, hovering just below the threshold was worth about four times more than solving the task.
+The 300-step limit does not help: on truncation the return is bootstrapped with V(final), so to the agent the stream of
+per-step rewards looks endless. The potential-based shaping is not the culprit: it telescopes to the same total for both options
+and cannot change the optimal policy (Ng et al., 1999).
+
+The logs of the original run show the symptoms: training success plateaus at 4–5% from 12 M steps on, it is higher with
+exploration noise than in the deterministic evaluation (1%), i.e. successes were accidents, and the policy's action noise
+grows back to ≈27 px, because precision was never rewarded.
+
+The fix subtracts 1 from the per-step reward, so every step before success costs something and finishing is the best option.
+The entropy bonus is also annealed linearly from 0.01 to 0. Both changes were made in the same run, so this experiment does not
+separate their effects; the return calculation above points to the reward as the main one.
+
+<p align="center"><img src="assets/ppo_comparison.png" width="100%"></p>
+<p align="center"><sub>Left: discounted return of the two options (computed, not measured). Right: training curves of both runs, same budget and seed.</sub></p>
+
+The original reward is kept in the history (commit `51bfd43`); its training log is `results/ppo_log.csv`,
+the fixed run's is `results/ppo_fixed_log.csv`.
 
 ## Methods
 
@@ -61,7 +103,7 @@ All IL policies observe the last **2** frames, predict a chunk of **16** actions
 | **Image encoder** | ResNet-18 with BatchNorm → GroupNorm, random 84×84 crops (centre crop at test), features concatenated with agent position |
 | **Flow Matching** | same encoder and U-Net; linear interpolation path, velocity regression, Euler integration with 10 steps |
 | **Training** | AdamW, 500-step warm-up + cosine decay, grad clip 1.0, EMA of weights (the EMA model is evaluated), fp16 autocast for images |
-| **PPO** | actor-critic MLP 2 × 256 (tanh), GAE(λ = 0.95), γ = 0.99, clip 0.2, 176 parallel envs; relative actions (≤ 60 px, from the 95th percentile of expert steps); env reward + potential-based shaping (Ng et al., 1999) + success bonus; time-limit bootstrapping |
+| **PPO** | actor-critic MLP 2 × 256 (tanh), GAE(λ = 0.95), γ = 0.99, clip 0.2, 176 parallel envs; relative actions (≤ 60 px, from the 95th percentile of expert steps); (env reward − 1) + potential-based shaping (Ng et al., 1999) + success bonus; entropy bonus annealed 0.01 → 0; time-limit bootstrapping |
 | **Statistics** | Barnard exact test (success), Mann–Whitney U (score), Holm correction, CLD (Piepho, 2004), bootstrap and Wilson CIs |
 
 ## Dataset
@@ -94,7 +136,7 @@ python scripts/download_data.py                       # Push-T dataset -> data/ 
 
 python scripts/train.py --config configs/dp_state.yaml --seed 0 --eval
 python scripts/train_ppo.py --config configs/ppo.yaml # lower n_proc in the config on small machines
-python scripts/eval.py --ppo checkpoints/ppo.pt --name ppo
+python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
 python scripts/eval.py --random --name random
 python scripts/make_report.py                         # tables, tests, plots, GIF
 pytest                                                # ~1 min on CPU
@@ -130,6 +172,7 @@ third_party/        Push-T environment (git submodule)
 - [ ] Inference-steps ablation: `scripts/eval.py --ckpt ... --infer-steps {1,2,4,8,16}`
 - [ ] Image DP with an ImageNet-pretrained encoder (`configs/dp_image_pretrained.yaml`) and a longer schedule
 - [ ] 3 training seeds per method; image DP re-evaluated on 100 episodes
+- [ ] PPO ablation: reward fix and entropy schedule separately; robustness to changed physics (block mass, friction)
 - [ ] PPO fine-tuning of a BC / DP initialisation
 
 ## Acknowledgements
