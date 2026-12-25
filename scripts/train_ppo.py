@@ -2,6 +2,7 @@
 
   python scripts/train_ppo.py --config configs/ppo.yaml
   python scripts/train_ppo.py --config configs/ppo.yaml --steps 2000000 --n-proc 4   # quick run
+  python scripts/train_ppo.py --config configs/ppo_dr.yaml --ckpt checkpoints/ppo_dr.pt --log results/ppo_dr_log.csv
 """
 import argparse
 import sys
@@ -29,4 +30,4 @@ if __name__ == "__main__":  # required for multiprocessing with spawn (Windows /
         dev = "cpu"
     ppo.train(a.steps or c["steps"], a.n_proc or c["n_proc"], a.envs_per_proc or c["envs_per_proc"],
               c["rollout"], a.ckpt, a.log, dev, c["ent_coef"], c["gamma"],
-              c.get("ent_coef_final", c["ent_coef"]))
+              c.get("ent_coef_final", c["ent_coef"]), c.get("domain_randomization", False))

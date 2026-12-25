@@ -45,7 +45,11 @@ def random_act_fn(n: int = 8, rng: np.random.Generator | None = None) -> ActFn:
 
 def evaluate(act_fn: ActFn, obs_type: str = "state", obs_h: int = 2, episodes: int = 100,
              seed_start: int = 100000, max_steps: int = 300, n_videos: int = 0,
-             video_dir: str | Path = "videos", name: str = "policy", verbose: bool = True) -> list[dict]:
+             video_dir: str | Path = "videos", name: str = "policy", verbose: bool = True,
+             physics: str | dict | None = None) -> list[dict]:
+    """`physics`: a test set of `physics.TEST_SETS` (parameters drawn per seed, identical for every
+    policy) or one fixed parameter dict; None = the unmodified env."""
+    from . import physics as phys
     env, res = make_env(96), []
     if n_videos:
         import imageio
@@ -54,6 +58,10 @@ def evaluate(act_fn: ActFn, obs_type: str = "state", obs_h: int = 2, episodes: i
         seed = seed_start + i
         env.seed(seed)
         env.reset()
+        params = None
+        if physics is not None:
+            params = phys.episode_params(physics, seed) if isinstance(physics, str) else physics
+            phys.apply(env, params)
         hist = collections.deque([get_obs(env, obs_type)] * obs_h, maxlen=obs_h)
         rew, done, step, frames = [0.0], False, 0, []
         rec = i < n_videos
@@ -72,6 +80,8 @@ def evaluate(act_fn: ActFn, obs_type: str = "state", obs_h: int = 2, episodes: i
         if rec:
             imageio.mimsave(Path(video_dir) / f"{name}_seed{seed}.mp4", frames + frames[-1:] * 10, fps=10)
         res.append({"seed": seed, "score": max(rew), "success": bool(done), "steps": step})
+        if params is not None:
+            res[-1]["physics"] = params
         if verbose and (i + 1) % 10 == 0:
             sc = np.mean([r["score"] for r in res])
             print(f"  {name}: {i + 1}/{episodes} episodes, mean score {sc:.3f}", flush=True)

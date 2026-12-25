@@ -22,9 +22,11 @@ an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based)
 | Flow Matching | state | 63 M | 13 min | 0.909 [0.855, 0.956] | 44% [35, 54] |
 | PPO, original reward (RL, no expert data) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
 | **PPO, fixed reward** (RL, no expert data) ² | state | 0.14 M | 43 min, 30 M steps | **1.000** [1.000, 1.000] | **100%** [96, 100] |
+| **PPO, fixed reward + domain randomization** ⁴ | state | 0.14 M | 76 min, 30 M steps | **1.000** [1.000, 1.000] | **100%** [96, 100] |
 
 <sub>Score CI: bootstrap; success CI: Wilson. ¹ 50 episodes. ² Same network, budget and evaluation as the original PPO; only the reward (and an entropy-bonus schedule) changed, see [Why the original PPO failed](#why-the-original-ppo-failed).
 ³ A ResNet-18 trained to read the block pose from the image feeds the unchanged DP-state policy, see [Images: end-to-end vs pose estimator](#images-end-to-end-vs-pose-estimator).
+⁴ Trained with new physics every episode; evaluated here in the nominal env. Under changed physics it keeps 95% vs 31% for the fixed-reward PPO, see [Robustness to changed physics](#robustness-to-changed-physics-domain-randomization). Train time includes sharing the CPU with evaluation jobs.
 One training seed per method, on a laptop RTX 5070 (IL methods) and a 24-thread CPU (PPO's 176 simulators are CPU-bound).
 Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 
@@ -34,10 +36,11 @@ Full pairwise tests: [`results/stats.md`](results/stats.md).</sub>
 </p>
 
 Letters are a compact letter display: methods sharing a letter are **not** significantly different (α = 0.05, Holm-corrected).
-On score, DP-state, Flow Matching and the modular pose-estimator pipeline are not distinguishable from each other; every other pair is.
-On success, PPO with the fixed reward separates from everything (100/100 vs 44/100 for Flow Matching, Barnard p < 1e-4);
-DP-state, Flow Matching and the modular pipeline form the second group (34, 44 and 39 of 100, no significant difference),
-and the other four are indistinguishable.
+On score, DP-state, Flow Matching and both modular pose-estimator pipelines are not distinguishable from each other.
+On success, PPO with the fixed reward (with or without domain randomization) separates from everything (100/100 vs 44/100 for Flow Matching, Barnard p < 1e-4);
+DP-state, Flow Matching and both modular pipelines form the second group (34, 44, 39 and 37 of 100, no significant difference);
+the DP variants trained on noisy poses (15–20 of 100) sit between that group and the bottom one (random, BC-MLP, the original PPO,
+end-to-end image DP). Exact letters and every pairwise p-value: [`results/stats.md`](results/stats.md).
 
 ## Findings
 
@@ -64,7 +67,8 @@ and the other four are indistinguishable.
 7. **With the reward fixed, PPO solves every held-out episode.** 100/100 successes, in a median of 31 environment steps
    (DP-state's successful episodes take a median of 178). It reaches 98% training success after about 5 M steps.
    The price is data: 30 M simulator steps, about 1,200× the 25.6 k frames of the demonstration dataset,
-   and it is evaluated in the same simulator it was trained in (no change of physics, one training seed).
+   and it is evaluated in the same simulator it was trained in. Under changed physics it drops to 31% success; training with
+   domain randomization brings that back to 95%, see [Robustness to changed physics](#robustness-to-changed-physics-domain-randomization).
 
 <p align="center"><img src="assets/ppo_curves.png" width="95%"></p>
 <p align="center"><sub>Original reward: training curves of the run reported in the first PPO row.</sub></p>
@@ -120,13 +124,13 @@ block pose is what matters. The modular alternative uses the fact that the datas
 The typical estimate is accurate (median 2.2 px and 1.1° on held-out frames, about half a pixel of the 96×96 image), and the
 median does not degrade in closed loop (2.5 px). The tail does: once the policy drives the block into situations that are rare
 in the demonstrations, large errors become more frequent, and the 14 episodes with score below 0.5 (vs 4 with the true state)
-are likely where the policy acted on a wrong pose. Possible remedies, not tried yet: train the estimator on simulator renders of
-random states instead of only the demonstration frames, and train DP-state on noisy or estimated poses so that it tolerates errors.
+are likely where the policy acted on a wrong pose. Two possible remedies, tried in the follow-up below: train the estimator on simulator renders
+of random states instead of only the demonstration frames, and train DP-state on noisy poses so that it tolerates errors.
 
 Caveat: the labels are free here because the simulator knows the state; on a real robot they would need motion capture or
 manual annotation, which is the main reason end-to-end training is popular.
 
-### Follow-up (branch `pose-synthetic-data`): more data for the estimator, noise for the policy
+### Follow-up: more data for the estimator, noise for the policy
 
 Both remedies above, tried with the same 100 held-out episodes:
 
@@ -153,7 +157,51 @@ Both remedies above, tried with the same 100 held-out episodes:
    (Barnard p = 0.002, 0.04 after Holm correction), and it does not make v1's errors harmless either (14 failures with score < 0.5, as without noise).
    At this noise level the policy learns to be vague rather than robust; fixing the estimator is the better lever.
 
-`results/stats.md` on this branch includes these extra runs, so its Holm correction covers more pairs than on `main`.
+## Robustness to changed physics (domain randomization)
+
+Every policy above is trained and evaluated in one fixed simulator. To see how much each one depends on that exact physics,
+`scripts/eval_physics.py` re-runs the held-out episodes with the simulator changed (`src/pusht_policies/physics.py`).
+The parameters, and what they mean in this env:
+
+| Parameter | Nominal | What it changes |
+|---|---|---|
+| `glide` | 0 | fraction of its velocity the T keeps per 0.1 s once the pusher lets go (pymunk `space.damping` = glide¹⁰). Nominal: it stops instantly (quasi-static pushing) |
+| `friction` | 0 | pusher-T contact friction. The env sets `body.friction = 1`, but pymunk reads friction only from shapes, so it is actually 0 |
+| `k_p`, `k_v` | 100, 20 | gains of the PD controller that drives the pusher towards the commanded point (stiffness, damping) |
+| `inertia` | 1 | scale of the T's moment of inertia (its mass does not matter against a kinematic pusher) |
+| `cog_dx`, `cog_dy` | 0 | shift of the T's centre of gravity, px |
+
+**PPO + domain randomization** (`configs/ppo_dr.yaml`) is the same PPO, reward and budget as the fixed-reward run, but every
+training episode draws new physics uniformly from a box (glide 0–0.8, friction 0–1, k_p 60–140, k_v 12–28, inertia 0.5–2×,
+CoG ±10 px). Tests: **randomized** = 100 episodes drawn from that same box, **wider box** = 100 episodes from a box that is
+partly outside it (glide ≤ 0.9, friction ≤ 1.5, k_p 40–160, k_v 8–32, inertia 0.33–3×, CoG ±15 px), plus a one-factor sweep
+with 50 episodes per point. Physics depends only on the episode seed, so all policies meet the same worlds.
+
+<p align="center"><img src="assets/physics_robustness.png" width="100%"></p>
+
+| Success | Nominal | Randomized | Wider box |
+|---|---|---|---|
+| **PPO + domain randomization** | **100%** | **95%** | **71%** |
+| PPO, fixed reward | 100% | 31% | 18% |
+| Flow Matching (state) | 44% | 43% | 29% |
+| Diffusion Policy (state) | 34% | 36% | 29% |
+| BC-MLP | 0% | 1% | 0% |
+
+1. **The fixed-reward PPO overfits its simulator.** 100% → 31% on randomized physics. It ignores inertia and centre of gravity
+   but breaks on how the T slides (glide 0.6: 4%) and on the pusher's controller (k_v = 8: 2%, k_p = 40: 20%).
+   Its 100/100 holds for the exact physics it was trained in, not for pushing in general.
+2. **Domain randomization fixes this at no cost in the nominal world.** Same budget and network: 100/100 nominal,
+   95% randomized (vs 31%, Barnard p < 1e-4), 71% on the wider box (vs 18%, p < 1e-4); glide 0.6: 100% (vs 4%).
+3. **It does not extrapolate.** Outside the training box PPO-DR degrades like everything else: glide 0.9 0%, k_p 40 54%,
+   and inertia 3× 44%, where the fixed-reward policy, never trained on varied inertia, still gets 100%.
+4. **The imitation policies are less precise but barely notice the change.** DP and Flow Matching keep their nominal
+   success on randomized physics (36% and 43%) and lose mainly at the extremes (glide 0.9, k_p 40, inertia 3×, a strongly
+   damped pusher with k_v ≥ 26). Their receding-horizon
+   re-planning every 8 steps corrects for a world that responds differently, though their demonstrations come from
+   one physics only. A stiffer pusher (k_p 130–160) even helps them: 54–64% success vs 34–44% nominal.
+
+Caveat: one training seed per policy, and the parameters are the simulator's, not a real robot's: a sim-to-real gap also
+includes perception, latency and contact effects that pymunk does not model.
 
 ## Methods
 
@@ -182,6 +230,7 @@ All IL policies observe the last **2** frames, predict a chunk of **16** actions
 | **Flow Matching** | same encoder and U-Net; linear interpolation path, velocity regression, Euler integration with 10 steps |
 | **Training** | AdamW, 500-step warm-up + cosine decay, grad clip 1.0, EMA of weights (the EMA model is evaluated), fp16 autocast for images |
 | **PPO** | actor-critic MLP 2 × 256 (tanh), GAE(λ = 0.95), γ = 0.99, clip 0.2, 176 parallel envs; relative actions (≤ 60 px, from the 95th percentile of expert steps); (env reward − 1) + potential-based shaping (Ng et al., 1999) + success bonus; entropy bonus annealed 0.01 → 0; time-limit bootstrapping |
+| **Domain randomization** | PPO only: physics drawn per episode, uniform box (log-uniform for inertia), the policy is not told the parameters and must infer them from the state history it sees (current + previous state) |
 | **Pose estimator** | ResNet-18 (BatchNorm → GroupNorm, from scratch) on the full 96×96 frame → x, y, sin θ, cos θ of the block; MSE, AdamW, one-cycle LR, fp16, 60 epochs, batch 128 |
 | **Statistics** | Barnard exact test (success), Mann–Whitney U (score), Holm correction, CLD (Piepho, 2004), bootstrap and Wilson CIs |
 
@@ -216,6 +265,8 @@ python scripts/download_data.py                       # Push-T dataset -> data/ 
 python scripts/train.py --config configs/dp_state.yaml --seed 0 --eval
 python scripts/train_ppo.py --config configs/ppo.yaml # lower n_proc in the config on small machines
 python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
+python scripts/train_ppo.py --config configs/ppo_dr.yaml --ckpt checkpoints/ppo_dr.pt --log results/ppo_dr_log.csv
+python scripts/eval_physics.py --ppo checkpoints/ppo_dr.pt --name ppo_dr   # robustness to changed physics
 python scripts/eval.py --random --name random
 python scripts/train_pose.py                          # pose estimator for the modular image pipeline
 python scripts/train_pose.py --synthetic 100000 --epochs 30 --out checkpoints/pose_synth.pt --errors-key val_synth
@@ -226,7 +277,7 @@ pytest                                                # ~1 min on CPU
 ```
 
 Pretrained checkpoints for every trained method in the results table are on the Hugging Face Hub:
-**[huggingface.co/Hre4ka/pusht-policies](https://huggingface.co/Hre4ka/pusht-policies)** (~610 MB in total).
+**[huggingface.co/Hre4ka/pusht-policies](https://huggingface.co/Hre4ka/pusht-policies)** (~1.2 GB in total).
 
 ```bash
 pip install -U huggingface_hub
@@ -235,7 +286,7 @@ python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
 python scripts/eval.py --ckpt checkpoints/dp_state.pt   # notebook checkpoints load as-is (needs the dataset)
 ```
 
-Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `fm_state.pt`, `pose.pt` (pose estimator, used with `dp_state.pt`), `pose_synth.pt` (estimator v2), `dp_state_noisy.pt` (DP-state trained on noisy poses), `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
+Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `fm_state.pt`, `pose.pt` (pose estimator, used with `dp_state.pt`), `pose_synth.pt` (estimator v2), `dp_state_noisy.pt` (DP-state trained on noisy poses), `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward), `ppo_dr.pt` (fixed reward + domain randomization).
 Keep the IL file names: their config is read from `configs/<file name>.yaml`.
 
 ## Repository layout
@@ -251,12 +302,14 @@ src/pusht_policies/
   training.py       shared IL training loop (EMA, AMP, cosine LR)
   evaluate.py       closed-loop evaluation protocol, videos
   pose.py           pose estimator for the modular image pipeline
+  physics.py        physics perturbations for domain randomization and robustness tests
   stats.py          CIs, Barnard / Mann–Whitney, Holm, CLD, plots
-scripts/            download_data, train, train_ppo, train_pose, eval, make_report, make_arch_diagrams
+scripts/            download_data, train, train_ppo, train_pose, eval, eval_physics, make_report, make_arch_diagrams
 notebooks/          dataset exploration, results analysis (read-only)
-results/            per-episode results.json, summary, pairwise tests, PPO training logs (original and fixed reward), pose errors
+results/            per-episode results.json, summary, pairwise tests, PPO training logs (original, fixed, domain rand.), pose errors,
+                    physics/ (per-episode results under changed physics, one file per policy)
 assets/             figures and GIFs used in this README
-tests/              shapes, sampling, overfit checks, statistics
+tests/              shapes, sampling, overfit checks, statistics, physics perturbations
 third_party/        Push-T environment (git submodule)
 ```
 
@@ -265,12 +318,14 @@ third_party/        Push-T environment (git submodule)
 - [x] Flow Matching vs Diffusion Policy on state (`configs/fm_state.yaml`)
 - [ ] Flow Matching on images (`configs/fm_image.yaml`)
 - [ ] Inference-steps ablation: `scripts/eval.py --ckpt ... --infer-steps {1,2,4,8,16}`
-- [x] Pose estimator trained on simulator renders of random states (branch `pose-synthetic-data`)
-- [x] DP-state trained on noisy poses: hurts at the tried noise level (branch `pose-synthetic-data`)
+- [x] Pose estimator trained on simulator renders of random states
+- [x] DP-state trained on noisy poses: hurts at the tried noise level
 - [ ] DP-state trained on the estimator's own (cross-validated) predictions; temporal filtering of the estimates
 - [ ] Image DP with an ImageNet-pretrained encoder (`configs/dp_image_pretrained.yaml`) and a longer schedule
 - [ ] 3 training seeds per method; image DP re-evaluated on 100 episodes
-- [ ] PPO ablation: reward fix and entropy schedule separately; robustness to changed physics (block mass, friction)
+- [x] Robustness to changed physics; PPO with domain randomization
+- [ ] PPO ablation: reward fix and entropy schedule separately
+- [ ] Domain randomization for the IL policies (demonstrations or DAgger-style data under varied physics); a recurrent / history-conditioned PPO that can identify the physics online
 - [ ] PPO fine-tuning of a BC / DP initialisation
 
 ## Acknowledgements

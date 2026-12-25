@@ -226,6 +226,78 @@ def vision_comparison(res: dict, errors_json: Path, out: Path):
     fig.savefig(out, dpi=120)
 
 
+PHYS_MODELS = [("ppo_dr", "PPO + domain rand.", "#257de0", "o"), ("ppo_fixed", "PPO (fixed reward)", "#f47230", "s"),
+               ("dp_state", "Diffusion Policy", "#00b894", "^"), ("fm_state", "Flow Matching", "#f2a600", "D"),
+               ("bc_mlp", "BC-MLP", "#ee7fac", "v")]
+PHYS_LABELS = {"glide": "glide (velocity kept per 0.1 s)", "friction": "pusher-T friction",
+               "k_p": "PD gain k_p (pusher stiffness)", "k_v": "PD gain k_v (pusher damping)",
+               "inertia": "moment of inertia, x nominal", "cog_dx": "centre-of-gravity shift, px"}
+
+
+def physics_robustness(res: dict, phys_dir: Path, out: Path):
+    """Success under changed physics: nominal / randomized / wider box, then a one-factor sweep."""
+    import matplotlib.pyplot as plt
+    from pusht_policies import physics as P
+
+    ink, grid = "#666666", "#e1e0d9"
+    models = [m for m in PHYS_MODELS if (phys_dir / f"{m[0]}.json").exists() and m[0] in res]
+    data = {m[0]: json.loads((phys_dir / f"{m[0]}.json").read_text(encoding="utf-8")) for m in models}
+    rate = lambda eps: (sum(e["success"] for e in eps), len(eps))
+
+    fig = plt.figure(figsize=(20, 9))
+    gs = fig.add_gridspec(2, 4)
+    a0 = fig.add_subplot(gs[0, :2])
+    sets = [("nominal", "nominal physics\n(100 episodes)"), ("random", "randomized, PPO-DR box\n(100 episodes)"),
+            ("wide", "randomized, wider box\n(100 episodes)")]
+    w = 0.8 / len(models)
+    for j, (m, lab, c, _) in enumerate(models):
+        for i, (s, _) in enumerate(sets):
+            k, n = rate(res[m] if s == "nominal" else data[m].get(s, []))
+            if not n:
+                continue
+            lo, hi = S.wilson_ci(k, n)
+            x = i + (j - (len(models) - 1) / 2) * w
+            a0.bar(x, k / n, width=w - 0.02, color=c, label=lab if i == 0 else None)
+            a0.errorbar(x, k / n, yerr=[[max(k / n - lo, 0)], [max(hi - k / n, 0)]], color=ink, capsize=2, lw=1)
+            a0.text(x, hi + 0.02, f"{k}", ha="center", fontsize=8, color=ink)
+    a0.set_xticks(range(len(sets)), [s[1] for s in sets])
+    a0.set_ylim(0, 1.1)
+    a0.set_ylabel("success rate (95% Wilson CI)")
+    a0.set_title("Success rate: nominal vs randomized physics (numbers = successes)")
+
+    order = ["glide", "k_p", "k_v", "friction", "inertia", "cog_dx"]
+    cells = [gs[0, 2], gs[0, 3], gs[1, 0], gs[1, 1], gs[1, 2], gs[1, 3]]
+    for prm, cell in zip(order, cells):
+        a = fig.add_subplot(cell)
+        for m, lab, c, mk in models:
+            xs, ys = [], []
+            for v in P.SWEEP[prm]:
+                eps = res[m][:50] if v == P.NOMINAL[prm] else data[m].get(f"{prm}={v:g}", [])
+                if eps:
+                    k, n = rate(eps)
+                    xs.append(v); ys.append(k / n)
+            a.plot(xs, ys, color=c, lw=2, marker=mk, ms=7, mec="white", mew=1.2, label=lab)
+        a.axvline(P.NOMINAL[prm], color=ink, lw=0.8, ls=":")
+        if prm in P.TRAIN_RANGES:
+            a.axvspan(*P.TRAIN_RANGES[prm], color="#efefef", zorder=0)
+        a.set_xlabel(PHYS_LABELS[prm])
+        a.set_ylim(-0.03, 1.05)
+        a.set_title(f"one factor: {prm}  (50 episodes / point)", fontsize=10)
+        if prm == "inertia":
+            a.set_xscale("log")
+            a.set_xticks(P.SWEEP[prm], [f"{v:g}" for v in P.SWEEP[prm]])
+            a.minorticks_off()
+    for a in fig.axes:
+        a.set_axisbelow(True)
+        a.grid(axis="y", color=grid, lw=0.8)
+        a.spines[["top", "right"]].set_visible(False)
+    fig.legend(*a0.get_legend_handles_labels(), loc="lower center", ncol=len(models), frameon=False)
+    fig.text(0.01, 0.02, "sweep panels: dotted line = nominal value, grey band = PPO-DR training range",
+             ha="left", fontsize=9, color=ink)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    fig.savefig(out, dpi=110)
+
+
 def loss_curves(loss_files: dict[str, list[float]], out: Path):
     import matplotlib.pyplot as plt
 
@@ -280,6 +352,7 @@ if __name__ == "__main__":
     p.add_argument("--ppo-fixed-log", default="results/ppo_fixed_log.csv")
     p.add_argument("--pose-errors", default="results/pose_errors.json")
     p.add_argument("--losses", default="results/losses.json")
+    p.add_argument("--physics-dir", default="results/physics")
     p.add_argument("--assets", default="assets")
     a = p.parse_args()
 
@@ -310,6 +383,8 @@ if __name__ == "__main__":
         pose_experiments(res, Path(a.pose_errors), out_a / "pose_experiments.png")
     if "dp_state_pose" in res and Path(a.pose_errors).exists():
         vision_comparison(res, Path(a.pose_errors), out_a / "vision_comparison.png")
+    if Path(a.physics_dir).is_dir():
+        physics_robustness(res, Path(a.physics_dir), out_a / "physics_robustness.png")
     if Path(a.losses).exists():
         loss_curves(json.loads(Path(a.losses).read_text()), out_a / "loss_curves.png")
 

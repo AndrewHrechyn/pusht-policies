@@ -17,7 +17,9 @@ Setup:
     step and success ends the episode, so without the -1 hovering just below the threshold
     (~0.93 / (1 - gamma) = 93) would pay more than finishing (1 + 20). Potential-based shaping
     keeps the optimal policy unchanged (Ng et al., 1999);
-  * episode: up to 300 steps (as in evaluation), success = coverage > 95% (env done).
+  * episode: up to 300 steps (as in evaluation), success = coverage > 95% (env done);
+  * domain randomization (`dr=True`, configs/ppo_dr.yaml): every episode draws new physics
+    from physics.TRAIN_RANGES (friction, glide, centre of gravity, inertia, PD gains).
 """
 import os, time, multiprocessing as mp
 import numpy as np
@@ -63,15 +65,18 @@ def potential(s):
 class PushTTask:
     """PushTEnv wrapper: features, relative actions, reward shaping, step limit."""
 
-    def __init__(self, gamma=0.99, seed_lo=0, seed_hi=99999):
+    def __init__(self, gamma=0.99, seed_lo=0, seed_hi=99999, dr=False):
         from ..env_utils import make_env
-        self.env, self.gamma = make_env(96), gamma
+        self.env, self.gamma, self.dr = make_env(96), gamma, dr
         self.rng = np.random.default_rng()
         self.seed_lo, self.seed_hi = seed_lo, seed_hi   # eval seeds 100000+ never overlap
 
     def reset(self):
         self.env.seed(int(self.rng.integers(self.seed_lo, self.seed_hi)))
         self.s = self.env.reset()
+        if self.dr:
+            from .. import physics
+            physics.apply(self.env, physics.sample(self.rng, physics.TRAIN_RANGES))
         self.prev, self.t, self.best = self.s.copy(), 0, 0.0
         return features(self.prev, self.s)
 
@@ -88,8 +93,8 @@ class PushTTask:
         return features(s0, s1), float(r), bool(done), bool(trunc), info
 
 
-def _worker(remote, n, gamma):
-    tasks = [PushTTask(gamma) for _ in range(n)]
+def _worker(remote, n, gamma, dr=False):
+    tasks = [PushTTask(gamma, dr=dr) for _ in range(n)]
     obs = [t.reset() for t in tasks]
     remote.send(np.stack(obs))
     while True:
@@ -109,12 +114,12 @@ def _worker(remote, n, gamma):
 class VecEnv:
     """Minimal vectorised env: n_proc processes with envs_per_proc envs each."""
 
-    def __init__(self, n_proc, envs_per_proc, gamma):
+    def __init__(self, n_proc, envs_per_proc, gamma, dr=False):
         ctx = mp.get_context("spawn")
         self.remotes, self.procs = [], []
         for _ in range(n_proc):
             a, b = ctx.Pipe()
-            p = ctx.Process(target=_worker, args=(b, envs_per_proc, gamma), daemon=True)
+            p = ctx.Process(target=_worker, args=(b, envs_per_proc, gamma, dr), daemon=True)
             p.start(); self.remotes.append(a); self.procs.append(p)
         self.n = n_proc * envs_per_proc
         self.k = envs_per_proc
@@ -187,14 +192,14 @@ def load_policy(path, device="cpu"):
 
 
 def train(steps, n_proc, envs_per_proc, rollout, out_ckpt, out_log, device, ent_coef=0.01, gamma=0.99,
-          ent_coef_final=0.0):
+          ent_coef_final=0.0, dr=False):
     import torch, torch.nn as nn
     lam, clip, epochs, n_mb = 0.95, 0.2, 10, 8
     lr0, vf_coef = 3e-4, 0.5
     torch.manual_seed(0)
     if device == "cpu":
         torch.set_num_threads(4)          # leave the other cores to env workers
-    env = VecEnv(n_proc, envs_per_proc, gamma)
+    env = VecEnv(n_proc, envs_per_proc, gamma, dr)
     N = env.n
     model = build_model().to(device)
     opt = torch.optim.Adam(model.parameters(), lr=lr0, eps=1e-5)
@@ -209,7 +214,8 @@ def train(steps, n_proc, envs_per_proc, rollout, out_ckpt, out_log, device, ent_
     log.write("update,timesteps,score,success,episodes,policy_loss,value_loss,entropy,approx_kl,fps,final_d_bg,final_ang\n")
     ep_scores, ep_succ, ep_dbg, ep_ang = [], [], [], []
     t0, total = time.time(), 0
-    print(f"PPO: {N} envs, {n_updates} updates x {N * rollout} steps on {device}", flush=True)
+    print(f"PPO: {N} envs, {n_updates} updates x {N * rollout} steps on {device}"
+          f"{', domain randomization' if dr else ''}", flush=True)
     for u in range(n_updates):
         for g in opt.param_groups:
             g["lr"] = lr0 * (1 - u / n_updates)
