@@ -1,0 +1,10 @@
+# dp_state trained on noisy block poses, to tolerate a pose estimator (see src/pusht_policies/pose.py).
+# Noise roughly matches the estimator's closed-loop errors: median ~2.5 px / 1 deg, with a heavy tail.
+name: dp_state_noisy
+policy: diffusion
+obs_type: state
+horizons: {obs: 2, pred: 16, act: 8}
+obs_noise: {pos_px: 3.0, ang_deg: 1.5, outlier_p: 0.2, outlier_pos_px: 25.0, outlier_ang_deg: 20.0}
+model: {T: 100, infer_steps: 16, unet_dims: [256, 512, 1024]}
+train: {epochs: 100, batch_size: 256, lr: 1.0e-4, weight_decay: 1.0e-6, ema_decay: 0.995, amp: false}
+eval: {episodes: 100, max_steps: 300, seed_start: 100000, n_videos: 8}

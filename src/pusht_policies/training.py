@@ -38,7 +38,7 @@ def train(cfg: dict, data: PushTData, out_ckpt: str | Path, device: str = "cuda"
     t = cfg["train"]
     h = Horizons(**cfg["horizons"])
     norms = data.norms()
-    ds = WindowDS(data, norms, cfg["obs_type"], h)
+    ds = WindowDS(data, norms, cfg["obs_type"], h, cfg.get("obs_noise"))
     g = torch.Generator().manual_seed(seed)
     dl = torch.utils.data.DataLoader(ds, t["batch_size"], shuffle=True, drop_last=True,
                                      num_workers=t.get("num_workers", 0),

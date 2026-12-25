@@ -18,6 +18,7 @@ an MLP behaviour-cloning baseline, **Diffusion Policy** (state- and image-based)
 | Diffusion Policy | state | 63 M | 11 min | 0.939 [0.898, 0.971] | 34% [26, 44] |
 | Diffusion Policy | image | 89 M | 32 min | 0.733 [0.683, 0.783] | 6% [2, 16] ¹ |
 | Pose estimator + Diffusion Policy (modular) ³ | image | 11 M + 63 M | 7 min + DP-state | 0.833 [0.769, 0.894] | 39% [30, 49] |
+| Pose estimator v2 (+100 k synthetic frames) + Diffusion Policy ³ | image | 11 M + 63 M | 20 min + DP-state | 0.934 [0.890, 0.969] | 37% [28, 47] |
 | Flow Matching | state | 63 M | 13 min | 0.909 [0.855, 0.956] | 44% [35, 54] |
 | PPO, original reward (RL, no expert data) | state | 0.14 M | 45 min, 30 M steps | 0.886 [0.872, 0.897] | 1% [0, 5] |
 | **PPO, fixed reward** (RL, no expert data) ² | state | 0.14 M | 43 min, 30 M steps | **1.000** [1.000, 1.000] | **100%** [96, 100] |
@@ -125,6 +126,35 @@ random states instead of only the demonstration frames, and train DP-state on no
 Caveat: the labels are free here because the simulator knows the state; on a real robot they would need motion capture or
 manual annotation, which is the main reason end-to-end training is popular.
 
+### Follow-up (branch `pose-synthetic-data`): more data for the estimator, noise for the policy
+
+Both remedies above, tried with the same 100 held-out episodes:
+
+- **Estimator v2: + 100 k synthetic frames.** The simulator renders random states (block anywhere, any angle; the agent next
+  to the block half of the time, where v1 failed), labelled with the state the simulator reports; 2.5 minutes of rendering on
+  one CPU core. Trained on demonstrations + synthetic frames for 30 epochs, validated on the same held-out demonstration episodes.
+- **DP-state trained on noisy poses** (`configs/dp_state_noisy.yaml`): the block pose in every observation frame gets Gaussian
+  noise (σ = 3 px, 1.5°; in 20% of frames σ = 25 px, 20° to imitate the error tail), actions stay clean.
+
+| Pose source | DP-state: success | DP-state: score | Noisy-pose DP: success | Noisy-pose DP: score | Closed-loop error > 10 px |
+|---|---|---|---|---|---|
+| true pose | 34/100 | 0.939 | 15/100 | 0.890 | – |
+| estimator v1 (demonstrations only) | 39/100 | 0.833 | 20/100 | 0.813 | 31% of frames |
+| **estimator v2 (+ 100 k synthetic)** | **37/100** | **0.934** | 16/100 | 0.890 | **0%** of frames |
+
+<p align="center"><img src="assets/pose_experiments.png" width="100%"></p>
+<p align="center"><sub>Left: success and score of the six combinations. Right: cumulative pose-error distributions (log scale) of both estimators, on held-out frames (dashed) and while the policy runs (solid).</sub></p>
+
+1. **Synthetic data removes the error tail.** v2's 90th-percentile error drops from 22 px / 17° to 2.9 px / 1.3° on held-out
+   frames and from 63 px / 65° to 2.9 px / 1.4° in closed loop, so it is as accurate where the policy goes as on the demonstrations.
+   With v2 the image pipeline matches the true state on both metrics (37 vs 34 successes, score 0.934 vs 0.939; failures with
+   score < 0.5: 5 vs 4, v1 had 14).
+2. **Noise augmentation hurts.** Trained on noisy poses, DP-state loses precision: 15/100 successes with the true pose vs 34/100
+   (Barnard p = 0.002, 0.04 after Holm correction), and it does not make v1's errors harmless either (14 failures with score < 0.5, as without noise).
+   At this noise level the policy learns to be vague rather than robust; fixing the estimator is the better lever.
+
+`results/stats.md` on this branch includes these extra runs, so its Holm correction covers more pairs than on `main`.
+
 ## Methods
 
 BC-MLP, Diffusion Policy and Flow Matching are **imitation learning** (IL): they are trained to copy the 206 recorded expert
@@ -139,6 +169,7 @@ All IL policies observe the last **2** frames, predict a chunk of **16** actions
 <p align="center"><img src="assets/arch_bc_mlp.svg" width="95%" alt="BC-MLP architecture"></p>
 <p align="center"><img src="assets/arch_unet_policies.svg" width="100%" alt="Diffusion Policy and Flow Matching architecture: shared observation encoder and conditional 1-D U-Net, different objective and sampler"></p>
 <p align="center"><img src="assets/arch_ppo.svg" width="95%" alt="PPO actor-critic architecture and reward"></p>
+<p align="center"><img src="assets/arch_pose_modular.svg" width="100%" alt="Modular vision pipeline: pose estimator feeding the state policy"></p>
 <p align="center"><sub>Generated from the code's sizes by <code>scripts/make_arch_diagrams.py</code>.</sub></p>
 
 ### Details
@@ -187,6 +218,8 @@ python scripts/train_ppo.py --config configs/ppo.yaml # lower n_proc in the conf
 python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
 python scripts/eval.py --random --name random
 python scripts/train_pose.py                          # pose estimator for the modular image pipeline
+python scripts/train_pose.py --synthetic 100000 --epochs 30 --out checkpoints/pose_synth.pt --errors-key val_synth
+python scripts/train.py --config configs/dp_state_noisy.yaml --out checkpoints/dp_state_noisy.pt
 python scripts/eval.py --ckpt checkpoints/dp_state.pt --pose checkpoints/pose.pt --name dp_state_pose
 python scripts/make_report.py                         # tables, tests, plots, GIF
 pytest                                                # ~1 min on CPU
@@ -202,7 +235,7 @@ python scripts/eval.py --ppo checkpoints/ppo_fixed.pt --name ppo_fixed
 python scripts/eval.py --ckpt checkpoints/dp_state.pt   # notebook checkpoints load as-is (needs the dataset)
 ```
 
-Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `fm_state.pt`, `pose.pt` (pose estimator, used with `dp_state.pt`), `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
+Files: `bc_mlp.pt`, `dp_state.pt`, `dp_image.pt`, `fm_state.pt`, `pose.pt` (pose estimator, used with `dp_state.pt`), `pose_synth.pt` (estimator v2), `dp_state_noisy.pt` (DP-state trained on noisy poses), `ppo_original.pt` (original reward), `ppo_fixed.pt` (fixed reward).
 Keep the IL file names: their config is read from `configs/<file name>.yaml`.
 
 ## Repository layout
@@ -232,7 +265,9 @@ third_party/        Push-T environment (git submodule)
 - [x] Flow Matching vs Diffusion Policy on state (`configs/fm_state.yaml`)
 - [ ] Flow Matching on images (`configs/fm_image.yaml`)
 - [ ] Inference-steps ablation: `scripts/eval.py --ckpt ... --infer-steps {1,2,4,8,16}`
-- [ ] Pose estimator trained on simulator renders of random states; DP-state trained on noisy or estimated poses
+- [x] Pose estimator trained on simulator renders of random states (branch `pose-synthetic-data`)
+- [x] DP-state trained on noisy poses: hurts at the tried noise level (branch `pose-synthetic-data`)
+- [ ] DP-state trained on the estimator's own (cross-validated) predictions; temporal filtering of the estimates
 - [ ] Image DP with an ImageNet-pretrained encoder (`configs/dp_image_pretrained.yaml`) and a longer schedule
 - [ ] 3 training seeds per method; image DP re-evaluated on 100 episodes
 - [ ] PPO ablation: reward fix and entropy schedule separately; robustness to changed physics (block mass, friction)

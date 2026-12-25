@@ -93,9 +93,17 @@ def make_indices(ends: np.ndarray, h: Horizons) -> list[tuple[int, int, int]]:
 
 
 class WindowDS(torch.utils.data.Dataset):
-    def __init__(self, data: PushTData, norms: dict[str, Norm], obs_type: str, h: Horizons):
+    """`obs_noise` (state policies only) perturbs the block pose in the observation, so that the
+    policy learns to tolerate an imperfect pose estimator. Each frame gets Gaussian noise with
+    std `pos_px` / `ang_deg`, or with probability `outlier_p` the larger `outlier_pos_px` /
+    `outlier_ang_deg`. Actions are left untouched."""
+
+    def __init__(self, data: PushTData, norms: dict[str, Norm], obs_type: str, h: Horizons,
+                 obs_noise: dict | None = None):
         assert obs_type in ("state", "image")
+        assert obs_noise is None or obs_type == "state"
         self.data, self.obs_type, self.h = data, obs_type, h
+        self.norms, self.noise = norms, obs_noise
         self.idx = make_indices(data.ends, h)
         self.act = norms["action"].n(data.action).astype(np.float32)
         self.state = norms["state"].n(data.state).astype(np.float32)
@@ -109,9 +117,21 @@ class WindowDS(torch.utils.data.Dataset):
         rows = s0 + np.clip(np.arange(t, t + self.h.pred), 0, L - 1)
         out = {"action": torch.from_numpy(self.act[rows])}
         o = rows[:self.h.obs]
-        if self.obs_type == "state":
+        if self.obs_type == "state" and self.noise:
+            out["obs"] = torch.from_numpy(self._noisy(self.data.state[o]))
+        elif self.obs_type == "state":
             out["obs"] = torch.from_numpy(self.state[o])
         else:
             out["image"] = torch.from_numpy(self.data.img[o])
             out["agent_pos"] = torch.from_numpy(self.pos[o])
         return out
+
+    def _noisy(self, s: np.ndarray) -> np.ndarray:
+        z, n = self.noise, len(s)
+        out = np.random.random(n) < z.get("outlier_p", 0.0)
+        sp = np.where(out, z.get("outlier_pos_px", 0.0), z["pos_px"])
+        sa = np.radians(np.where(out, z.get("outlier_ang_deg", 0.0), z["ang_deg"]))
+        s = s.copy()
+        s[:, 2:4] += np.random.randn(n, 2) * sp[:, None]
+        s[:, 4] = (s[:, 4] + np.random.randn(n) * sa) % (2 * np.pi)
+        return self.norms["state"].n(s).astype(np.float32)
