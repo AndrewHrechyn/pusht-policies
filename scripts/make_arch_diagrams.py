@@ -176,4 +176,37 @@ s.text(44, 346, "Training signal", 14, INK, weight="700")
 s.text(44, 370, "reward = (coverage / 0.95 − 1) + 10 · potential-based shaping (block → goal distance, angle, agent → block) + 20 · success", 12.5, INK)
 s.text(44, 394, "176 parallel simulators · 128-step rollouts · clipped objective (0.2) · γ = 0.99 · entropy bonus 0.01 → 0 · 30 M env steps", 12.5, INK2)
 s.save(OUT / "arch_ppo.svg", "PPO architecture")
+
+# ---------------------------------------------------------------- modular vision
+s = SVG(1100, 470)
+s.text(24, 34, "Modular vision: a pose estimator reads the block pose, the state policy acts on it", 17, INK, weight="700")
+s.text(24, 56, "pose estimator: 11 M params (ResNet-18) · policy: DP-state, 63 M params, unchanged or trained on noisy poses", 12.5, INK2)
+y, h = 96, 110
+s.box(24, y, 150, h, ["Camera frame", "96 × 96 RGB", "(rendered)"], BLUE_BG, BLUE)
+s.box(206, y, 200, h, ["ResNet-18", "BatchNorm → GroupNorm", "from scratch", "→ 512-D"], "#ffffff", LINE)
+s.box(438, y, 150, h, ["Linear 512 → 4", "x, y, sin θ, cos θ", "of the block"], "#ffffff", LINE)
+s.box(620, y, 150, h, ["Block pose", "x, y in px", "θ = atan2(sin, cos)"], AQUA_BG, AQUA)
+s.box(802, y, 130, h, ["DP-state", "frozen policy", "(see U-Net diagram)"], "#ffffff", LINE)
+s.box(964, y, 112, h, ["Action chunk", "16 × (x, y)", "execute 8"], ORANGE_BG, ORANGE)
+for x0, x1 in [(174, 204), (406, 436), (588, 618), (770, 800), (932, 962)]:
+    s.arrow([(x0, y + h / 2), (x1, y + h / 2)])
+s.box(620, 236, 150, 52, ["Agent x, y", "proprioception"], BLUE_BG, BLUE)
+s.arrow([(770, 262), (786, 262), (786, y + h - 18), (800, y + h - 18)])
+s.text(796, 262, "input: 2 frames × [agent x, y, block x, y, θ]", 11, INK2)
+
+s.box(24, 316, 520, 134, [""], GRAY_BG, LINE)
+s.text(44, 344, "Training the pose estimator", 14, INK, weight="700")
+for i, t in enumerate(["MSE on (x / 256 − 1, y / 256 − 1, sin θ, cos θ), labels from the simulator state",
+                       "v1: 23 k demonstration frames, 60 epochs",
+                       "v2: + 100 k renders of random states (agent near the block half of",
+                       "      the time), 30 epochs; validation on held-out demonstration episodes"]):
+    s.text(44, 370 + i * 22, t, 12.5, INK if i == 0 else INK2)
+s.box(556, 316, 520, 134, [""], GRAY_BG, LINE)
+s.text(576, 344, "Training the policy (optional): noisy poses", 14, INK, weight="700")
+for i, t in enumerate(["DP-state trained as usual, but the block pose in each observation frame",
+                       "gets Gaussian noise: σ = 3 px, 1.5° (80% of frames)",
+                       "or σ = 25 px, 20° (20%, imitates the estimator's error tail);",
+                       "actions stay clean, so the policy learns to tolerate a wrong pose"]):
+    s.text(576, 370 + i * 22, t, 12.5, INK if i == 0 else INK2)
+s.save(OUT / "arch_pose_modular.svg", "Modular vision pipeline: pose estimator and state policy")
 print("ok")

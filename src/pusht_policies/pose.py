@@ -62,11 +62,18 @@ def split_episodes(ends: np.ndarray, val_frac: float = 0.1, seed: int = 0):
 
 
 def train_pose(data, out: str, epochs: int = 40, batch_size: int = 128, lr: float = 3e-4,
-               device: str = "cuda", seed: int = 0) -> dict:
+               device: str = "cuda", seed: int = 0, extra=None) -> dict:
+    """`extra` = (img, state) of additional training frames (e.g. synthetic renders); validation
+    always uses held-out demonstration episodes."""
     torch.manual_seed(seed)
     tr, va = split_episodes(data.ends, seed=seed)
-    y = torch.from_numpy(targets(data.state))
-    img = torch.from_numpy(data.img)
+    img_np, st_np = data.img, data.state
+    if extra is not None:
+        n0 = len(img_np)
+        img_np, st_np = np.concatenate([img_np, extra[0]]), np.concatenate([st_np, extra[1]])
+        tr = np.concatenate([tr, np.arange(n0, len(img_np))])
+    y = torch.from_numpy(targets(st_np))
+    img = torch.from_numpy(img_np)
     model = PoseNet().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     steps = epochs * (len(tr) // batch_size)
@@ -93,6 +100,7 @@ def train_pose(data, out: str, epochs: int = 40, batch_size: int = 128, lr: floa
                   f"{time.time() - t0:.0f}s", flush=True)
     e = evaluate_pose(model, data, va, device)
     meta = {"epochs": epochs, "train_sec": time.time() - t0, "val_frames": int(len(va)),
+            "train_frames": int(len(tr)), "synthetic_frames": 0 if extra is None else int(len(extra[0])),
             "val_pos_px": e["pos_px"].tolist(), "val_ang_deg": e["ang_deg"].tolist()}
     torch.save({"state_dict": model.state_dict(), "meta": {k: v for k, v in meta.items()
                                                            if not k.startswith("val_")}}, out)
@@ -128,3 +136,42 @@ def modular_act_fn(policy, norms, h, posenet, device="cpu", log: list | None = N
         return a[h.obs - 1:h.obs - 1 + h.act]
 
     return f
+
+
+# ---------------------------------------------------------------- synthetic training data
+
+def sample_state(rng: np.random.Generator) -> np.ndarray:
+    """Random block pose over the whole reachable area; the agent is near the block half of the
+    time (contact and occlusion are where the estimator fails), anywhere otherwise."""
+    bx, by = rng.uniform(60, 452, 2)
+    th = rng.uniform(0, 2 * np.pi)
+    if rng.random() < 0.5:
+        r, phi = rng.uniform(20, 90), rng.uniform(0, 2 * np.pi)
+        ax, ay = bx + r * np.cos(phi), by + r * np.sin(phi)
+    else:
+        ax, ay = rng.uniform(20, 492, 2)
+    return np.array([np.clip(ax, 20, 492), np.clip(ay, 20, 492), bx, by, th])
+
+
+def render_random_states(n: int, seed: int = 0, max_shift: float = 2.0):
+    """Render n random states. The label is the state the simulator reports after placing the
+    bodies (one physics step can push an overlapping agent away); samples where the bodies moved
+    by more than `max_shift` px (heavy overlap) are rejected. Returns (img (n,3,96,96) uint8, state (n,5))."""
+    from .env_utils import get_obs, make_env
+
+    env, rng = make_env(96), np.random.default_rng(seed)
+    env.seed(0)
+    env.reset()
+    imgs, states = np.empty((n, 3, 96, 96), np.uint8), np.empty((n, 5), np.float32)
+    k = 0
+    while k < n:
+        s = sample_state(rng)
+        env.agent.velocity = (0, 0)
+        env.block.velocity, env.block.angular_velocity = (0, 0), 0
+        env._set_state(s)
+        o = get_obs(env, "image+state")
+        if np.abs(o["state"][:4] - s[:4]).max() > max_shift:
+            continue
+        imgs[k], states[k] = o["image"], o["state"]
+        k += 1
+    return imgs, states

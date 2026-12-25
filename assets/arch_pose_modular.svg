@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="470" viewBox="0 0 1100 470" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Modular vision pipeline: pose estimator and state policy"><title>Modular vision pipeline: pose estimator and state policy</title><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#257de0"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f47230"/></marker><marker id="q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#00a888"/></marker></defs><rect width="100%" height="100%" fill="#ffffff" rx="10"/>
+<text x="24" y="34" text-anchor="start" font-size="17" font-weight="700" fill="#191919">Modular vision: a pose estimator reads the block pose, the state policy acts on it</text>
+<text x="24" y="56" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">pose estimator: 11 M params (ResNet-18) · policy: DP-state, 63 M params, unchanged or trained on noisy poses</text>
+<rect x="24" y="96" width="150" height="110" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+<text x="99.0" y="138.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Camera frame</text>
+<text x="99.0" y="155.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">96 × 96 RGB</text>
+<text x="99.0" y="172.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">(rendered)</text>
+<rect x="206" y="96" width="200" height="110" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="306.0" y="130.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">ResNet-18</text>
+<text x="306.0" y="147.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">BatchNorm → GroupNorm</text>
+<text x="306.0" y="164.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">from scratch</text>
+<text x="306.0" y="181.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">→ 512-D</text>
+<rect x="438" y="96" width="150" height="110" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="513.0" y="138.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Linear 512 → 4</text>
+<text x="513.0" y="155.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">x, y, sin θ, cos θ</text>
+<text x="513.0" y="172.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">of the block</text>
+<rect x="620" y="96" width="150" height="110" rx="8" fill="#e3f5f1" stroke="#00a888" stroke-width="1.5"/>
+<text x="695.0" y="138.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Block pose</text>
+<text x="695.0" y="155.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">x, y in px</text>
+<text x="695.0" y="172.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">θ = atan2(sin, cos)</text>
+<rect x="802" y="96" width="130" height="110" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="867.0" y="138.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">DP-state</text>
+<text x="867.0" y="155.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">frozen policy</text>
+<text x="867.0" y="172.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">(see U-Net diagram)</text>
+<rect x="964" y="96" width="112" height="110" rx="8" fill="#fdeee6" stroke="#f47230" stroke-width="1.5"/>
+<text x="1020.0" y="138.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Action chunk</text>
+<text x="1020.0" y="155.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">16 × (x, y)</text>
+<text x="1020.0" y="172.55" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">execute 8</text>
+<path d="M174,151.0 L204,151.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M406,151.0 L436,151.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M588,151.0 L618,151.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M770,151.0 L800,151.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M932,151.0 L962,151.0" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="620" y="236" width="150" height="52" rx="8" fill="#e8f1fc" stroke="#257de0" stroke-width="1.5"/>
+<text x="695.0" y="258.05" text-anchor="middle" font-size="13" font-weight="600" fill="#191919">Agent x, y</text>
+<text x="695.0" y="275.05" text-anchor="middle" font-size="12" font-weight="400" fill="#666666">proprioception</text>
+<path d="M770,262 L786,262 L786,188 L800,188" fill="none" stroke="#666666" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="796" y="262" text-anchor="start" font-size="11" font-weight="400" fill="#666666">input: 2 frames × [agent x, y, block x, y, θ]</text>
+<rect x="24" y="316" width="520" height="134" rx="8" fill="#f4f4f2" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="284.0" y="387.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919"></text>
+<text x="44" y="344" text-anchor="start" font-size="14" font-weight="700" fill="#191919">Training the pose estimator</text>
+<text x="44" y="370" text-anchor="start" font-size="12.5" font-weight="400" fill="#191919">MSE on (x / 256 − 1, y / 256 − 1, sin θ, cos θ), labels from the simulator state</text>
+<text x="44" y="392" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">v1: 23 k demonstration frames, 60 epochs</text>
+<text x="44" y="414" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">v2: + 100 k renders of random states (agent near the block half of</text>
+<text x="44" y="436" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">      the time), 30 epochs; validation on held-out demonstration episodes</text>
+<rect x="556" y="316" width="520" height="134" rx="8" fill="#f4f4f2" stroke="#9a9a9a" stroke-width="1.5"/>
+<text x="816.0" y="387.55" text-anchor="middle" font-size="13" font-weight="600" fill="#191919"></text>
+<text x="576" y="344" text-anchor="start" font-size="14" font-weight="700" fill="#191919">Training the policy (optional): noisy poses</text>
+<text x="576" y="370" text-anchor="start" font-size="12.5" font-weight="400" fill="#191919">DP-state trained as usual, but the block pose in each observation frame</text>
+<text x="576" y="392" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">gets Gaussian noise: σ = 3 px, 1.5° (80% of frames)</text>
+<text x="576" y="414" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">or σ = 25 px, 20° (20%, imitates the estimator&#x27;s error tail);</text>
+<text x="576" y="436" text-anchor="start" font-size="12.5" font-weight="400" fill="#666666">actions stay clean, so the policy learns to tolerate a wrong pose</text>
+</svg>

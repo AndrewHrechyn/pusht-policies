@@ -1,7 +1,11 @@
+import sys
+from pathlib import Path
+
 import numpy as np
 import torch
 
-from pusht_policies.pose import PoseNet, pose_errors, split_episodes, targets
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from pusht_policies.pose import PoseNet, pose_errors, split_episodes, targets  # noqa: E402
 
 
 def test_targets_roundtrip():
@@ -30,3 +34,16 @@ def test_split_holds_out_whole_episodes():
     ends = np.array([10, 25, 40, 60, 75, 90, 100, 120, 130, 150])
     tr, va = split_episodes(ends, 0.2)
     assert len(set(tr) & set(va)) == 0 and len(tr) + len(va) == 150
+
+
+def test_obs_noise_only_changes_block_pose():
+    from pusht_policies.data import Horizons, PushTData, WindowDS
+    rng = np.random.default_rng(0)
+    n = 40
+    st = np.c_[rng.uniform(0, 512, (n, 4)), rng.uniform(0, 2 * np.pi, n)].astype(np.float32)
+    d = PushTData(st, rng.uniform(0, 512, (n, 2)).astype(np.float32), np.zeros((0, 3, 96, 96), np.uint8), np.array([n]))
+    noise = {"pos_px": 5.0, "ang_deg": 2.0, "outlier_p": 0.0}
+    clean, noisy = WindowDS(d, d.norms(), "state", Horizons()), WindowDS(d, d.norms(), "state", Horizons(), noise)
+    a, b = clean[5], noisy[5]
+    assert torch.equal(a["action"], b["action"])
+    assert torch.allclose(a["obs"][:, :2], b["obs"][:, :2]) and not torch.allclose(a["obs"][:, 2:], b["obs"][:, 2:])

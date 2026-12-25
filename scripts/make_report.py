@@ -115,6 +115,67 @@ def ppo_comparison(old_csv: Path, new_csv: Path, out: Path, hover: float = 0.93,
     fig.savefig(out, dpi=120)
 
 
+def pose_experiments(res: dict, errors_json: Path, out: Path):
+    """Pose source (true / estimator v1 / v2 with synthetic data) x policy (DP-state / noisy-pose DP)."""
+    import matplotlib.pyplot as plt
+
+    groups = [("true pose", "dp_state", "dp_state_noisy"),
+              ("estimator v1\n(demos only)", "dp_state_pose", "dp_state_noisy_pose"),
+              ("estimator v2\n(+100 k synthetic)", "dp_state_pose_synth", "dp_state_noisy_pose_synth")]
+    pols = [("DP-state", "#257de0"), ("DP-state trained on noisy poses", "#f47230")]
+    ink, grid = "#666666", "#e1e0d9"
+    fig, ax = plt.subplots(1, 4, figsize=(20, 5.6))
+    w = 0.36
+    for j, (plab, c) in enumerate(pols):
+        for i, g in enumerate(groups):
+            k = g[1 + j]
+            if k not in res:
+                continue
+            su = np.array([r["success"] for r in res[k]], bool)
+            sc = np.array([r["score"] for r in res[k]])
+            n, m = len(su), int(su.sum())
+            lo, hi = S.wilson_ci(m, n)
+            x = i + (j - 0.5) * w
+            ax[0].bar(x, m / n, w * 0.92, color=c, label=plab if i == 0 else None)
+            ax[0].errorbar(x, m / n, yerr=[[max(m / n - lo, 0)], [max(hi - m / n, 0)]], color=ink, capsize=3, lw=1.1)
+            ax[0].text(x, hi + 0.02, f"{m}", ha="center", color=ink, fontsize=9.5)
+            blo, bhi = S.bootstrap_ci(sc)
+            ax[1].bar(x, sc.mean(), w * 0.92, color=c)
+            ax[1].errorbar(x, sc.mean(), yerr=[[sc.mean() - blo], [bhi - sc.mean()]], color=ink, capsize=3, lw=1.1)
+            ax[1].text(x, bhi + 0.015, f"{sc.mean():.2f}", ha="center", color=ink, fontsize=9.5)
+    for a, t, top in [(ax[0], "Success rate, 100 held-out episodes\n(numbers = successes, Wilson 95% CI)", 0.7),
+                      (ax[1], "Mean score (bootstrap 95% CI)", 1.08)]:
+        a.set_xticks(range(len(groups)), [g[0] for g in groups], fontsize=9.5)
+        a.set_ylim(0, top)
+        a.set_title(t)
+    ax[0].legend(frameon=False, fontsize=9.5, loc="upper left")
+    err = json.loads(errors_json.read_text(encoding="utf-8"))
+    lines = [("val", "v1, held-out frames", "#f47230", "--"), ("closed_loop", "v1, closed loop", "#f47230", "-"),
+             ("val_synth", "v2, held-out frames", "#00a888", "--"), ("closed_loop_synth", "v2, closed loop", "#00a888", "-")]
+    for j, (key, unit, title) in enumerate([("pos_px", "px", "Block position error (log scale)"),
+                                            ("ang_deg", "°", "Block angle error (log scale)")]):
+        a = ax[2 + j]
+        for part, lab, c, ls in lines:
+            if part in err:
+                x = np.sort(np.maximum(np.array(err[part][key]), 1e-3))
+                a.plot(x, np.arange(1, len(x) + 1) / len(x), color=c, ls=ls, lw=2,
+                       label=f"{lab}: median {np.median(x):.1f}, p90 {np.quantile(x, 0.9):.1f} {unit}")
+        a.set_xscale("log")
+        a.set_xlim(0.1, 200)
+        a.axvline(10, color=grid, lw=1)
+        a.set_ylim(0, 1.02)
+        a.set_xlabel(f"error, {unit}")
+        a.set_ylabel("fraction of frames ≤ error")
+        a.set_title(title)
+        a.legend(frameon=False, fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, -0.2))
+    for a in ax:
+        a.grid(axis="y", color=grid, lw=0.8)
+        a.set_axisbelow(True)
+        a.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+
+
 def vision_comparison(res: dict, errors_json: Path, out: Path):
     """True state vs modular (pose estimator + state policy) vs end-to-end image policy."""
     import matplotlib.pyplot as plt
@@ -245,6 +306,8 @@ if __name__ == "__main__":
         ppo_curves(Path(a.ppo_log), out_a / "ppo_curves.png")
     if Path(a.ppo_log).exists() and Path(a.ppo_fixed_log).exists():
         ppo_comparison(Path(a.ppo_log), Path(a.ppo_fixed_log), out_a / "ppo_comparison.png")
+    if "dp_state_pose_synth" in res and Path(a.pose_errors).exists():
+        pose_experiments(res, Path(a.pose_errors), out_a / "pose_experiments.png")
     if "dp_state_pose" in res and Path(a.pose_errors).exists():
         vision_comparison(res, Path(a.pose_errors), out_a / "vision_comparison.png")
     if Path(a.losses).exists():

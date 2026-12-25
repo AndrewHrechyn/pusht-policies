@@ -43,6 +43,7 @@ if __name__ == "__main__":
     p.add_argument("--infer-steps", type=int, help="override denoising / integration steps")
     p.add_argument("--pose", help="pose-estimator checkpoint: drive a state policy from images")
     p.add_argument("--pose-errors", default="results/pose_errors.json")
+    p.add_argument("--pose-errors-key", default="closed_loop")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--out", default="results/results.json")
     a = p.parse_args()
@@ -77,8 +78,9 @@ if __name__ == "__main__":
     if a.pose:
         pe = Path(a.pose_errors)
         allerr = json.loads(pe.read_text(encoding="utf-8")) if pe.exists() else {}
-        allerr["closed_loop"] = {k: [float(x) for e in pose_log for x in e[k]] for k in ("pos_px", "ang_deg")}
+        allerr[a.pose_errors_key] = {k: [float(x) for e in pose_log for x in e[k]] for k in ("pos_px", "ang_deg")}
         pe.write_text(json.dumps(allerr), encoding="utf-8")
         import numpy as np
-        print(f"closed-loop pose error: median {np.median(allerr['closed_loop']['pos_px']):.2f} px, "
-              f"{np.median(allerr['closed_loop']['ang_deg']):.2f} deg")
+        cl = allerr[a.pose_errors_key]
+        print(f"closed-loop pose error: median {np.median(cl['pos_px']):.2f} px, {np.median(cl['ang_deg']):.2f} deg, "
+              f"> 10 px in {np.mean(np.array(cl['pos_px']) > 10):.0%} of frames")
